@@ -1,0 +1,17 @@
+# 运行依赖（Python 3.11，64 位）
+PySide6==6.12.0          # 界面
+pyvista==0.49.3          # 3D 显示
+pyvistaqt==0.14.1        # 3D 视图嵌入 Qt
+vtk==9.7.2
+numpy==2.4.6
+scipy==1.17.1
+open3d==0.20.0           # 点云处理、匹配（M6 起使用）
+opencv-python==5.1.0.95
+PyYAML==6.0.4            # 配置文件
+mecheyeapi==2.6.0        # 梅卡相机（不需要加密狗）
+
+# 仅开发时使用
+pytest==9.2.0
+pypdf==7.2.0             # 查阅官方 PDF 手册
+# tools/step_to_links.py 需要 cadquery-ocp（读 STEP）。它会把 vtk 降到别的版本，
+# 所以不放在这里：需要重新生成连杆网格时临时安装，用完卸载并重装本文件

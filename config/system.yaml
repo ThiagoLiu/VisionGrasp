@@ -1,0 +1,30 @@
+# 系统配置（现场参数放到 config/local.yaml 里覆盖，local.yaml 不进 git）
+# 单位：长度米，角度度（这里的角度给人看，程序读取后转成弧度）
+
+start_source: hmi            # 启动来源：hmi（界面按钮）/ plc（PLC 下发）
+
+robot:
+  backend: sim               # sim（仿真机械臂）/ elite（真机）
+  host: 192.168.1.200        # 机械臂 IP
+  rtsi_frequency: 50         # 实时状态刷新频率 Hz
+  magnet_do: 0               # 电磁铁接的 DO 编号
+  magnet_on_tool: true       # true：末端 DO；false：控制柜 DO
+  home_joints_deg: [0, -90, 90, -90, -90, 0]   # 原点关节角
+
+camera:
+  backend: replay            # replay（回放 / 合成数据）/ mecheye（真相机）
+  ip: 192.168.1.100
+  replay_folder: data/frames # 回放数据文件夹
+  # 未标定时，点云在 3D 视图里的示意摆放：相机位置 [x, y, z]（米），镜头朝下。标定后用标定结果代替
+  default_mount_xyz: [0.9, 0.0, 2.2]
+
+plc:
+  enabled: false
+  host: 192.168.1.10
+  port: 5000
+
+matcher:
+  backend: own               # own（自研匹配）/ mechvision（需要加密狗，暂未实现）
+
+ui:
+  fps_3d: 20                 # 3D 视图刷新频率

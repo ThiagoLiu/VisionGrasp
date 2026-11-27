@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# 打包输出
+build/
+dist/
+*.spec
+
+# 运行时数据（日志、图像存档、数据库），不进版本库
+data/
+
+# 官方参考资料体积大（STEP 37MB、手册 49MB），不进版本库；下载地址见 ref/README.md
+ref/elite/*.pdf
+ref/elite/*.step
+ref/mecheye_python_samples/
+
+# 本机配置（IP 等现场参数）
+config/local.yaml
+
+# 编辑器
+.vscode/
+.idea/

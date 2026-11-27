@@ -1,0 +1,78 @@
+"""机械臂通讯测试：用本机假控制器（sim/fake_elite.py）验证三个通道的收发。
+
+注意：假控制器是按我们对协议的理解写的，这里通过只能说明代码自洽；真机上的验证用 tools/test_robot.py。
+"""
+import math
+import time
+
+import pytest
+
+from robot.elite.dashboard import DashboardClient
+from robot.elite.robot import EliteRobot
+from robot.elite.rtsi import Recipe, RtsiError
+from sim.fake_elite import FakeElite
+
+PORTS = (39999, 31001, 31004)  # 避开真实端口，防止和其他程序冲突
+
+
+@pytest.fixture(scope="module")
+def fake():
+    f = FakeElite(ports=PORTS).start()
+    time.sleep(0.2)
+    yield f
+    f.stop()
+
+
+@pytest.fixture
+def robot(fake):
+    r = EliteRobot("127.0.0.1")
+    r.dashboard.port, r.script.port, r.rtsi.port = PORTS
+    r.connect()
+    time.sleep(0.2)
+    yield r
+    r.disconnect()
+
+
+def test_recipe_pack_unpack():
+    rec = Recipe(["a", "b", "c"], 3, ["DOUBLE", "VECTOR6D", "UINT8"])
+    data = rec.pack({"a": 1.5, "b": [1, 2, 3, 4, 5, 6], "c": 7})
+    assert data[0] == 3
+    assert rec.unpack(data[1:]) == {"a": 1.5, "b": [1, 2, 3, 4, 5, 6], "c": 7}
+
+
+def test_recipe_not_found():
+    with pytest.raises(RtsiError):
+        Recipe(["xx"], 1, ["NOT_FOUND"])
+
+
+def test_dashboard(fake):
+    d = DashboardClient("127.0.0.1", PORTS[0])
+    d.connect()
+    assert d.echo()
+    assert d.is_remote()
+    d.power_on(timeout=5)
+    assert d.robot_mode() == "RUNNING"
+    d.close()
+
+
+def test_state_stream(robot):
+    s = robot.state()
+    assert s.connected
+    assert len(s.q) == 6 and len(s.tcp) == 6
+
+
+def test_move_and_wait(robot):
+    q = list(robot.state().q)
+    q[5] += math.radians(10)
+    robot.move_joint(q, speed=1.0)
+    assert robot.wait_done(10)
+    assert abs(robot.state().q[5] - q[5]) < 1e-3
+
+
+def test_set_do(robot):
+    robot.set_do(3, True)
+    time.sleep(0.2)
+    assert robot.state().do(3)
+    robot.set_do(3, False)
+    time.sleep(0.2)
+    assert not robot.state().do(3)
