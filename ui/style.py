@@ -23,4 +23,8 @@ QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox { background: #1b1e23; border: 1p
 QTableWidget { background: #1b1e23; gridline-color: #3a404a; }
 QHeaderView::section { background: #2c323b; border: none; padding: 4px; }
 QStatusBar { background: #1b1e23; }
+QTabWidget::pane { border: 1px solid #3a404a; border-radius: 4px; top: -1px; }
+QTabBar::tab { background: #2c323b; color: #9aa4b2; padding: 6px 18px; border: 1px solid #3a404a;
+    border-bottom: none; border-top-left-radius: 4px; border-top-right-radius: 4px; }
+QTabBar::tab:selected { background: #2f6fbf; color: white; }
 """

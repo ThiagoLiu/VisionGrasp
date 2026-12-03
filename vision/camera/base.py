@@ -2,7 +2,8 @@
 
 统一约定：
 - 点云单位：米，形状 (H, W, 3)，与 2D 图像素一一对应；无效点为 NaN
-- 2D 图：BGR，uint8，形状 (H, W, 3)
+  （从别的软件导入的无序点云没有像素对应关系，形状为 (1, N, 3)）
+- 2D 图：BGR，uint8，形状 (H, W, 3)；导入的数据可能没有 2D 图，此时为 None
 """
 from __future__ import annotations
 
@@ -30,13 +31,17 @@ class Frame:
         """存成 .npz 文件（回放、回归测试都读这个格式）。"""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(path, color=self.color, points=self.points, timestamp=self.timestamp)
+        data = {"points": self.points, "timestamp": self.timestamp}
+        if self.color is not None:
+            data["color"] = self.color
+        np.savez_compressed(path, **data)
         return path
 
     @staticmethod
     def load(path: str | Path) -> "Frame":
         d = np.load(path)
-        return Frame(color=d["color"], points=d["points"], timestamp=float(d["timestamp"]))
+        color = d["color"] if "color" in d.files else None
+        return Frame(color=color, points=d["points"], timestamp=float(d["timestamp"]))
 
 
 @dataclass

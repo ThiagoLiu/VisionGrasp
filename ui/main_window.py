@@ -1,4 +1,4 @@
-"""主窗口：左侧导航 + 右侧 6 个页面（方案第 9 节），底部状态栏显示设备状态和报警。"""
+"""主窗口：左侧导航 + 右侧 7 个页面（方案第 9 节），底部状态栏显示设备状态和报警。"""
 from __future__ import annotations
 
 import time
@@ -15,6 +15,7 @@ from ui.pages.monitor import MonitorPage
 from ui.pages.recipe import RecipePage
 from ui.pages.records import RecordsPage
 from ui.pages.settings import SettingsPage
+from ui.pages.sim import SimPage
 
 
 class MainWindow(QMainWindow):
@@ -31,8 +32,8 @@ class MainWindow(QMainWindow):
         self.nav.setFixedWidth(150)
         self.stack = QStackedWidget()
         self.pages = [
-            ("主监控", MonitorPage()), ("配方", RecipePage()), ("设备", DevicePage()),
-            ("标定", CalibPage()), ("记录", RecordsPage()), ("设置", SettingsPage()),
+            ("主监控", MonitorPage()), ("工件配方", RecipePage()), ("设备", DevicePage()),
+            ("视觉", SimPage()), ("标定", CalibPage()), ("记录", RecordsPage()), ("设置", SettingsPage()),
         ]
         for name, page in self.pages:
             self.nav.addItem(name)

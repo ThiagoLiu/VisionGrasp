@@ -25,8 +25,15 @@ CS620_MDH = np.array([
     [0.0,     0.125,  -np.pi / 2],
 ])
 
-# 关节限位（弧度）。CS620 各关节 ±360°，这里先按手册上限设置，现场可在配置里收紧
-JOINT_LIMITS = np.array([[-2 * np.pi, 2 * np.pi]] * 6)
+# 关节限位（弧度），来自艾利特官方 ROS2 描述包 config/cs620/joint_limits.yaml：
+# J3（肘关节）±180°，其余 ±360°。（同一文件里的最大速度：J1、J2 120°/s，J3 150°/s，J4~J6 210°/s）
+JOINT_LIMITS = np.radians([[-360, 360], [-360, 360], [-180, 180], [-360, 360], [-360, 360], [-360, 360]])
+
+
+def within_limits(q) -> bool:
+    """关节角（弧度）是否都在限位内。"""
+    q = np.asarray(q, dtype=float)
+    return bool(np.all(q >= JOINT_LIMITS[:, 0] - 1e-9) and np.all(q <= JOINT_LIMITS[:, 1] + 1e-9))
 
 
 def _link_transform(a: float, d: float, alpha: float, theta: float) -> np.ndarray:
@@ -96,7 +103,7 @@ def ik(target: np.ndarray, q_seed, tool: np.ndarray | None = None, dh: np.ndarra
     for _ in range(max_iter):
         err = _pose_error(target, fk(q, tool, dh))
         if np.linalg.norm(err[:3]) < tol_pos and np.linalg.norm(err[3:]) < tol_rot:
-            if np.all(q >= JOINT_LIMITS[:, 0]) and np.all(q <= JOINT_LIMITS[:, 1]):
+            if within_limits(q):
                 return q
             return None
         j = _jacobian(q, tool, dh)
@@ -185,3 +192,16 @@ def matrix_to_pose6(t: np.ndarray, fmt: str = ROBOT_ROT_FORMAT) -> list[float]:
     """4x4 矩阵 → 机械臂的 6 元素位姿 [x, y, z, rx, ry, rz]。"""
     rot = matrix_to_rpy(t[:3, :3]) if fmt == "rpy" else matrix_to_rotvec(t[:3, :3])
     return [float(v) for v in (*t[:3, 3], *rot)]
+
+
+def model_error(q, tcp6) -> tuple[float, float]:
+    """核对运动学模型：我们按关节角算出的法兰位姿，和控制器报的 TCP 位姿差多少。
+
+    返回 (位置差 mm, 姿态差 °)。示教器上工具坐标（TCP）设为 0 时，两者应几乎相同（< 1 mm、< 0.1°）；
+    差得多说明 DH 参数、零位或位姿格式不对，3D 显示和抓取计算都会偏。
+    """
+    a = fk(q)
+    b = pose6_to_matrix(tcp6)
+    pos = float(np.linalg.norm(a[:3, 3] - b[:3, 3])) * 1000
+    c = (np.trace(a[:3, :3].T @ b[:3, :3]) - 1) / 2
+    return pos, float(np.degrees(np.arccos(np.clip(c, -1, 1))))

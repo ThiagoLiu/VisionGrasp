@@ -76,3 +76,46 @@ def test_set_do(robot):
     robot.set_do(3, False)
     time.sleep(0.2)
     assert not robot.state().do(3)
+
+
+def test_auto_reconnect(monkeypatch):
+    """断线（假控制器关掉）→ 报警、状态“断开”；控制器恢复 → 自动重连，能继续运动。"""
+    import app.devices as dev
+    from core.alarms import alarms
+    ports = (39998, 31002, 31005)
+
+    def make():
+        r = EliteRobot("127.0.0.1")
+        r.dashboard.port, r.script.port, r.rtsi.port = ports
+        return r
+
+    def wait(cond, timeout):
+        end = time.time() + timeout
+        while time.time() < end and not cond():
+            time.sleep(0.1)
+        return cond()
+
+    monkeypatch.setattr(dev, "make_robot", make)
+    monkeypatch.setattr(dev, "RECONNECT_S", 0.5)
+    alarms.reset()
+    d = dev.Devices()
+    f = FakeElite(ports=ports).start()
+    d.connect("robot")
+    assert wait(lambda: d.status["robot"] == "已连接", 5)
+    f.stop()
+    assert wait(lambda: d.status["robot"].startswith("断开"), 8)
+    assert "E301" in alarms.active
+    f = FakeElite(ports=ports).start()
+    try:
+        assert wait(lambda: d.status["robot"] == "已连接", 10)
+        r = d.robot
+        r.power_on()
+        q = list(r.state().q)
+        q[5] += 0.05
+        r.move_joint(q, speed=1.0)
+        assert r.wait_done(5)
+    finally:
+        d.status["robot"] = "未连接"        # 让后台断线检测不再管它
+        d.robot.disconnect()
+        f.stop()
+        alarms.reset()

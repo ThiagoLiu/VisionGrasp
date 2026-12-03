@@ -56,6 +56,10 @@ class RobotBase(ABC):
     def disconnect(self) -> None:
         """断开连接。"""
 
+    def healthy(self) -> bool:
+        """通讯是否正常（设备管理的断线检测用）；仿真机械臂一直正常。"""
+        return self.state().connected
+
     @abstractmethod
     def state(self) -> RobotState:
         """返回最近一次收到的实时状态（不阻塞）。"""

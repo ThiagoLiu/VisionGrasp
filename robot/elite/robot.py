@@ -74,6 +74,12 @@ class EliteRobot(RobotBase):
         self._running = True
         self._thread = threading.Thread(target=self._rtsi_loop, daemon=True, name="rtsi")
         self._thread.start()
+        end = time.time() + 3                       # 等第一包实时数据，确认 RTSI 真的在推送
+        while not self._state.connected and time.time() < end:
+            time.sleep(0.02)
+        if not self._state.connected:
+            self.disconnect()
+            raise RuntimeError("连上了 30004 端口，但 3 秒内没收到实时数据（RTSI）")
         log.info("已连接机械臂 %s", self.host)
 
     def disconnect(self) -> None:
@@ -88,6 +94,10 @@ class EliteRobot(RobotBase):
     def state(self) -> RobotState:
         with self._lock:
             return RobotState(**vars(self._state))
+
+    def healthy(self) -> bool:
+        """通讯是否正常：RTSI 在推送数据，且 30001 脚本端口没被控制器断开。"""
+        return self._state.connected and self.script.alive
 
     def _rtsi_loop(self) -> None:
         """后台线程：不停接收 RTSI 数据并更新状态。"""

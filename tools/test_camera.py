@@ -5,9 +5,10 @@
     python tools/test_camera.py --ip 192.168.1.100 info      相机型号、序列号、固件、内参、参数组
     python tools/test_camera.py --ip 192.168.1.100 capture   拍一张，保存 2D 图、点云（.ply）和 .npz
     python tools/test_camera.py --ip 192.168.1.100 capture -n 5 --group 工件A   切换参数组后连拍 5 张
+    python tools/test_camera.py --ip 192.168.1.100 capture -n 3 --scene 满箱    存进场景“满箱”（模拟页可直接使用）
     python tools/test_camera.py --replay data/frames capture 用回放数据代替相机（检查程序本身）
 
-拍照结果保存在 data/camera_test/ 下，.ply 可以用 Mech-Eye Viewer、CloudCompare 等软件打开查看。
+拍照结果保存在 data/camera_test/（或 --scene 指定的 data/scenes/<场景>/）下，.ply 可以用 Mech-Eye Viewer、CloudCompare 等软件打开查看。
 """
 from __future__ import annotations
 
@@ -44,6 +45,7 @@ def main() -> None:
     c = sub.add_parser("capture", help="拍照并保存")
     c.add_argument("-n", type=int, default=1, help="连拍张数")
     c.add_argument("--group", help="拍照前切换到这个参数组")
+    c.add_argument("--scene", help="保存到这个场景（data/scenes/<场景>/），供模拟环境回放")
     args = ap.parse_args()
 
     if args.cmd == "list":
@@ -73,23 +75,27 @@ def main() -> None:
             if args.group:
                 cam.select_param_group(args.group)
                 print("已切换参数组:", args.group)
-            OUT.mkdir(parents=True, exist_ok=True)
+            out = OUT
+            if args.scene:
+                from vision.scenes import check_name, scene_dir
+                out = scene_dir(check_name(args.scene))
+            out.mkdir(parents=True, exist_ok=True)
             for k in range(args.n):
                 t0 = time.time()
                 frame = cam.capture()
                 dt = time.time() - t0
                 pts = frame.valid_points()
                 stamp = time.strftime("%Y%m%d_%H%M%S") + f"_{k}"
-                frame.save(OUT / f"{stamp}.npz")
-                save_ply(OUT / f"{stamp}.ply", pts)
+                frame.save(out / f"{stamp}.npz")
+                save_ply(out / f"{stamp}.ply", pts)
                 try:
                     import cv2
-                    cv2.imwrite(str(OUT / f"{stamp}.png"), frame.color)
+                    cv2.imencode(".png", frame.color)[1].tofile(str(out / f"{stamp}.png"))   # 支持中文路径
                 except ImportError:
                     pass
                 z = pts[:, 2] if len(pts) else np.array([np.nan])
                 print(f"[{k + 1}/{args.n}] 用时 {dt:.2f}s  图像 {frame.color.shape[1]}x{frame.color.shape[0]}  "
-                      f"有效点 {len(pts)}  深度范围 {np.nanmin(z):.3f}~{np.nanmax(z):.3f} m  → {OUT / stamp}.*")
+                      f"有效点 {len(pts)}  深度范围 {np.nanmin(z):.3f}~{np.nanmax(z):.3f} m  → {out / stamp}.*")
     except CameraError as e:
         sys.exit(f"相机错误: {e}")
     finally:

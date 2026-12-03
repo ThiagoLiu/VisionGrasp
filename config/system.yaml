@@ -23,8 +23,75 @@ plc:
   host: 192.168.1.10
   port: 5000
 
+vision:
+  roi: null                  # 料框 ROI（相机坐标系，米），在视觉页框选设置，存到 local.yaml
+
+grasp:                       # 自动生成抓取点（电磁铁）
+  magnet_diameter_mm: 30     # 电磁铁吸合面直径（拿到电磁铁规格后改）
+  flat_tol_mm: 0.8           # 吸合面平面度容差
+  spacing_mm: 15             # 抓取点之间最小间距
+  max_count: 8               # 每个工件最多生成几个抓取点
+  max_tilt_deg: 40           # 料框里表面倾角上限
+
 matcher:
-  backend: own               # own（自研匹配）/ mechvision（需要加密狗，暂未实现）
+  backend: own               # 识别方式：own（自研）/ mechvision（Mech-Vision）。在视觉页的下拉框里切换
+  mechvision:                # Mech-Vision 标准接口（Mech-Vision 里：机器人通讯配置 → 标准接口 → TCP 服务端、ASCII）
+    host: 127.0.0.1          # Mech-Vision 所在电脑，本机就是 127.0.0.1
+    port: 50000
+    project: 1               # Mech-Vision 方案里识别工程的编号
+    timeout_s: 30            # 等识别结果最长时间
+    front_label: 1           # “输出”步骤里正面的标签编号
+    back_label: 2            # 反面的标签编号
+
+collision:                   # 碰撞检测（robot/collision.py）：每次运动前检查整条路径，会撞就不发指令
+  enabled: true
+  margin_m: 0.02             # 安全余量：间距小于它就算碰撞
+  tool_length_m: 0.25        # 电磁铁（含加长杆）简化成圆柱：从法兰伸出的长度。料框深 28 cm，短于 0.20 m 时手腕会撞框壁、
+                             # 框底的工件抓不到（轨迹规划实测）。拿到电磁铁图纸后改
+  tool_radius_m: 0.05        # 电磁铁圆柱半径
+  obstacles: []              # 额外的障碍物（长方体，基座坐标系，米），例如：
+  #  - {name: 料框, bounds: [0.5, 1.1, -0.4, 0.4, 0.0, 0.4]}   # [xmin, xmax, ymin, ymax, zmin, zmax]
 
 ui:
   fps_3d: 20                 # 3D 视图刷新频率
+
+scene:                       # 3D 视图里的现场布置（只用于显示）
+  # 试验台：柜式（中空，长边两侧有柜门），机械臂装在台面上，台子水平放在地面上。机械臂基座坐标原点在台面上
+  table_size: [2.3, 1.4, 0.7]   # 长（沿基座 X）、宽（沿基座 Y）、高，米
+  doors_per_side: 3             # 长边每侧几扇柜门
+  robot_on_table_xy: [-0.6, 0.0] # 我们控制的机械臂：基座中心相对台面中心的位置（基座坐标系，X 负 = 左侧），米
+  # 台面右侧的另一台同型号机械臂：只显示，不连接、不控制
+  second_robot:
+    show: true
+    xy_on_table: [0.6, 0.0]     # 基座中心相对台面中心的位置，米
+    yaw_deg: 0                  # 基座绕竖直轴转的角度（和我们这台朝向相同为 0）
+    joints_deg: [0, -90, 0, -90, 0, 0]      # 显示的固定姿态：竖直（J3 = 0）
+  # 料框（显示 + 碰撞检测 + 轨迹规划）。位置用我们机械臂的基座坐标系，米。现场位置不固定，到时候按实际改
+  bin:
+    show: true
+    center_xy: [-0.80, 0.0]     # 料框中心：紧挨柜子左侧（柜子左边缘在 X = -0.55），离基座 0.8 m
+    top_z: 0.0                  # 料框上沿高度（台面 = 0）：放在支架上，上沿和台面一样高
+    size: [0.40, 0.60, 0.28]    # 沿 X（宽 40 cm）、沿 Y（长 60 cm）、高 28 cm
+    wall: 0.01                  # 壁厚 1 cm
+    stand: true                 # 下面画一个支架到地面
+  # 放置位（6D）：工件放好时"抓取坐标系"应在的位姿（原点 = 抓取点，Z = 工件表面法向朝外）。
+  # 工件被吸住后刚性跟着走，所以电磁铁按这个位姿松开时工件正好到位（例如螺母孔对准销子）。暂定为台面上的中转台
+  place:
+    show: true
+    xyz: [0.30, -0.45, 0.10]    # 位置（基座坐标系，米），中转台台面高 0.10 m
+    rpy_deg: [0, 0, 0]          # 姿态 Rx Ry Rz（度，和示教器一样的 RPY）；[0, 0, 0] = 表面朝上、X 轴沿基座 X
+    yaw_free: false             # true：工件绕放置轴旋转对称（例如电磁铁正好吸在圆螺母中心），绕 Z 的转角不要求
+    stand_size: [0.20, 0.20]    # 中转台长、宽
+
+planning:                    # 轨迹规划（robot/planner.py）
+  approach_mm: 120           # 预抓取点：从抓取点沿表面法向退出这么多
+  above_bin_mm: 150          # 料框上方过渡点：料框上沿以上这么高（电磁铁末端）
+  place_approach_mm: 120     # 放置点上方这么高开始直线下降
+  line_check_mm: 5           # 直线段每 5 mm 检查一次（逆解 + 碰撞）
+  line_point_mm: 30          # 直线段每 30 mm 留一个路点（界面显示、逐点运动用）
+  tip_free_mm: 40            # 抓取 / 放置的直线段里，电磁铁末端这一段允许接触（它本来就要碰工件）
+  rrt_step_deg: 10           # RRT-Connect 每步最多转多少度
+  rrt_max_iter: 3000
+  point_max_deg: 15          # 关节空间路点之间最多相差多少度（多了就插点，界面上看得清）
+  seed: 1                    # 随机种子：同样的输入总得到同样的轨迹
+  blend_m: 0.05              # 连续模式：路点处的交融半径（米）

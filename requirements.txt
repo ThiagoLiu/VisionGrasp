@@ -13,5 +13,4 @@ mecheyeapi==2.6.0        # 梅卡相机（不需要加密狗）
 # 仅开发时使用
 pytest==9.2.0
 pypdf==7.2.0             # 查阅官方 PDF 手册
-# tools/step_to_links.py 需要 cadquery-ocp（读 STEP）。它会把 vtk 降到别的版本，
-# 所以不放在这里：需要重新生成连杆网格时临时安装，用完卸载并重装本文件
+# tools/urdf_to_links.py（重新生成连杆网格）只用上面已有的包

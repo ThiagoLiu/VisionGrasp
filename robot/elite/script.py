@@ -9,8 +9,11 @@
 """
 from __future__ import annotations
 
+import logging
 import socket
 import threading
+
+log = logging.getLogger(__name__)
 
 
 class ScriptError(Exception):
@@ -40,9 +43,11 @@ class ScriptClient:
         self.sock: socket.socket | None = None
         self._lock = threading.Lock()
         self._drain_thread: threading.Thread | None = None
+        self.alive = False      # 连接是否正常（控制器断开 30001 时后台线程把它置为 False）
 
     def connect(self) -> None:
         self.sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
+        self.alive = True
         self._drain_thread = threading.Thread(target=self._drain, daemon=True, name="primary-drain")
         self._drain_thread.start()
 
@@ -52,14 +57,24 @@ class ScriptClient:
             sock.close()
 
     def send(self, program: str) -> None:
-        """下发一个完整脚本（用 build_program 生成）。"""
-        if not self.sock:
-            raise ScriptError("30001 端口未连接")
+        """下发一个完整脚本（用 build_program 生成）。连接断了会自动重连一次再发。"""
+        log.info("下发脚本: %s", " | ".join(ln.strip() for ln in program.strip().splitlines()))
         with self._lock:
-            try:
-                self.sock.sendall(program.encode())
-            except OSError as e:
-                raise ScriptError(f"脚本下发失败: {e}") from e
+            if self.sock is None:
+                raise ScriptError("30001 端口未连接")
+            for attempt in (1, 2):
+                try:
+                    if not self.alive:          # 控制器断开过：先重连
+                        self.close()
+                        self.connect()
+                        log.warning("30001 端口已重连")
+                    self.sock.sendall(program.encode())
+                    return
+                except OSError as e:
+                    self.alive = False
+                    if attempt == 2:
+                        raise ScriptError(f"脚本下发失败: {e}") from e
+                    log.warning("脚本下发失败，重连后再试一次: %s", e)
 
     def _drain(self) -> None:
         """读掉 30001 推送的状态报文。"""
@@ -70,3 +85,6 @@ class ScriptClient:
                 pass
         except OSError:
             pass
+        if self.sock is sock:       # 不是我们自己关的：控制器断开了
+            self.alive = False
+            log.warning("控制器断开了 30001 端口")

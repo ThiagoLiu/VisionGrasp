@@ -3,6 +3,7 @@
 用法（在项目根目录、激活 .venv 后运行）:
     python tools/test_robot.py --host 192.168.1.200 info          只读：控制器版本、模式、是否远程
     python tools/test_robot.py --host 192.168.1.200 watch -t 10   只读：连续打印关节角、TCP、IO 10 秒
+    python tools/test_robot.py --host 192.168.1.200 fk -t 10      只读：核对运动学模型（示教器工具坐标设为 0，边点动边看）
     python tools/test_robot.py --host 192.168.1.200 power         上电并松抱闸
     python tools/test_robot.py --host 192.168.1.200 do 0 1        控制柜 DO0 置 1（--tool 表示末端 DO）
     python tools/test_robot.py --host 192.168.1.200 jog 6 5       第 6 关节转 +5 度（会真的动！需确认）
@@ -19,6 +20,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from robot import kinematics as kin  # noqa: E402
 from robot.base import ROBOT_MODES, SAFETY_MODES  # noqa: E402
 from robot.elite.dashboard import DashboardClient  # noqa: E402
 from robot.elite.robot import EliteRobot  # noqa: E402
@@ -51,6 +53,25 @@ def cmd_watch(robot: EliteRobot, seconds: float) -> None:
         time.sleep(0.2)
 
 
+def cmd_fk(robot: EliteRobot, seconds: float) -> None:
+    """核对运动学模型：我们算的法兰位姿 vs 控制器报的 TCP 位姿。"""
+    print("示教器上工具坐标（TCP）要设为 0。可以在示教器上点动机械臂，换几个姿态看误差。")
+    print("关节角(度) J1~J6                                       | 控制器 TCP(mm)          | 我们算的(mm)            | 位置差 mm / 姿态差 °")
+    worst = (0.0, 0.0)
+    end = time.time() + seconds
+    while time.time() < end:
+        s = robot.state()
+        ours = kin.fk(s.q)[:3, 3] * 1000
+        dp, dr = kin.model_error(s.q, s.tcp)
+        worst = (max(worst[0], dp), max(worst[1], dr))
+        print(f"{fmt_deg(s.q)} | {' '.join(f'{v * 1000:7.1f}' for v in s.tcp[:3])} | "
+              f"{' '.join(f'{v:7.1f}' for v in ours)} | {dp:6.2f} / {dr:5.2f}")
+        time.sleep(0.5)
+    ok = worst[0] < 1 and worst[1] < 0.1
+    print(f"最大误差：位置 {worst[0]:.2f} mm，姿态 {worst[1]:.3f}°  →  "
+          + ("模型正确" if ok else "偏差偏大：先确认示教器工具坐标为 0；仍然偏大请把这段输出发给开发"))
+
+
 def confirm(msg: str, yes: bool) -> bool:
     if yes:
         return True
@@ -66,6 +87,8 @@ def main() -> None:
     sub.add_parser("info", help="查询控制器信息（只读）")
     w = sub.add_parser("watch", help="连续打印实时状态（只读）")
     w.add_argument("-t", type=float, default=10, help="持续秒数")
+    f = sub.add_parser("fk", help="核对运动学模型（只读）")
+    f.add_argument("-t", type=float, default=10, help="持续秒数")
     sub.add_parser("power", help="上电并松抱闸")
     p = sub.add_parser("do", help="设置数字输出")
     p.add_argument("index", type=int)
@@ -88,11 +111,12 @@ def main() -> None:
         return
 
     robot = EliteRobot(args.host)
-    robot.connect()
-    time.sleep(0.3)  # 等第一包 RTSI 数据
+    robot.connect()   # 内部会等到第一包 RTSI 数据
     try:
         if args.cmd == "watch":
             cmd_watch(robot, args.t)
+        elif args.cmd == "fk":
+            cmd_fk(robot, args.t)
         elif args.cmd == "power":
             robot.power_on()
             print("已上电并松开抱闸")

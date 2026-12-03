@@ -1,20 +1,18 @@
-"""设备页：机械臂（连接、上电、点动、回原点、电磁铁）和相机（连接、拍照、参数组）。
+"""设备页：机械臂（连接、上电、回原点、电磁铁）和相机（连接、拍照、参数组）。
 
-点动用关节运动：每按一次，指定关节转动"步长"角度。真机上速度固定为慢速 0.2 rad/s。
+关节点动在主监控页右侧（拖动滑条）。
 """
 from __future__ import annotations
 
 import math
 import threading
 
-from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QComboBox, QGroupBox, QHBoxLayout, QLabel,
                                QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from app.config import cfg
 from app.devices import devices
 from core.alarms import alarms
-
-JOG_SPEED = 0.2   # 点动速度 rad/s
 
 
 class DevicePage(QWidget):
@@ -37,22 +35,6 @@ class DevicePage(QWidget):
             row.addWidget(b)
         v.addWidget(self.lbl_robot)
         v.addLayout(row)
-
-        jog = QGroupBox("关节点动")
-        g = QGridLayout(jog)
-        self.step = QDoubleSpinBox()
-        self.step.setRange(0.1, 10)
-        self.step.setValue(2.0)
-        self.step.setSuffix(" °")
-        g.addWidget(QLabel("步长"), 0, 0)
-        g.addWidget(self.step, 0, 1)
-        for j in range(6):
-            g.addWidget(QLabel(f"J{j + 1}"), j + 1, 0)
-            for col, sign in ((1, -1), (2, 1)):
-                b = QPushButton("−" if sign < 0 else "+")
-                b.clicked.connect(lambda _=False, j=j, s=sign: self._jog(j, s))
-                g.addWidget(b, j + 1, col)
-        v.addWidget(jog)
 
         io = QGroupBox("电磁铁")
         h = QHBoxLayout(io)
@@ -101,13 +83,6 @@ class DevicePage(QWidget):
             return
         home = [math.radians(v) for v in cfg["robot"]["home_joints_deg"]]
         self._run(lambda: r.move_joint(home, speed=0.3, acc=0.5), "E306")
-
-    def _jog(self, joint: int, sign: int):
-        if not (r := self._robot()):
-            return
-        q = list(r.state().q)
-        q[joint] += sign * math.radians(self.step.value())
-        self._run(lambda: r.move_joint(q, speed=JOG_SPEED, acc=0.5), "E306")
 
     def _magnet(self, on: bool):
         if r := self._robot():

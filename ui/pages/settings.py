@@ -38,6 +38,10 @@ class SettingsPage(QWidget):
         lay.addStretch(1)
         self._load()
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._load()   # 模拟页可能改过配置，每次显示时重新读取
+
     def _load(self) -> None:
         for combo, value in ((self.robot_backend, cfg["robot"]["backend"]),
                              (self.camera_backend, cfg["camera"]["backend"]),

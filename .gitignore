@@ -16,6 +16,9 @@ data/
 ref/elite/*.pdf
 ref/elite/*.step
 ref/mecheye_python_samples/
+ref/elite/Elite_Robots_CS_ROS2_Description-humble/
+ref/elite/Elite_Robots_CS_SDK_Python-main/
+ref/mechvision_sdk_python/
 
 # 本机配置（IP 等现场参数）
 config/local.yaml

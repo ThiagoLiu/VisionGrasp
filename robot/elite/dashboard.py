@@ -5,10 +5,14 @@
 """
 from __future__ import annotations
 
+import logging
 import re
 import socket
 import threading
 import time
+
+
+log = logging.getLogger(__name__)
 
 
 class DashboardError(Exception):
@@ -56,7 +60,9 @@ class DashboardClient:
                 if not chunk:
                     raise DashboardError("控制器断开了 Dashboard 连接")
                 data += chunk
-        return data.decode(errors="replace").strip()
+        reply = data.decode(errors="replace").strip()
+        log.debug("Dashboard %s → %s", cmd, reply)
+        return reply
 
     def _expect(self, cmd: str, pattern: str) -> str:
         """发送命令，并检查回复是否匹配正则 pattern，不匹配抛出异常。"""

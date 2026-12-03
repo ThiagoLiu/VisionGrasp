@@ -53,3 +53,12 @@ def test_pose6_roundtrip(fmt):
 def test_rotvec_180deg():
     r = kin.rotvec_to_matrix([np.pi, 0, 0])
     np.testing.assert_allclose(kin.rotvec_to_matrix(kin.matrix_to_rotvec(r)), r, atol=1e-9)
+
+
+def test_model_error():
+    q = [0.3, -1.2, 1.4, -0.8, -1.5, 0.6]
+    tcp = kin.matrix_to_pose6(kin.fk(q))
+    dp, dr = kin.model_error(q, tcp)
+    assert dp < 1e-6 and dr < 1e-4
+    tcp[0] += 0.002                                   # 控制器报的位置差 2 mm
+    assert abs(kin.model_error(q, tcp)[0] - 2.0) < 1e-6

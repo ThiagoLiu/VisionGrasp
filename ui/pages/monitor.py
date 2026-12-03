@@ -1,6 +1,9 @@
 """主监控页：左边 2D 图，右边 3D 场景（机械臂实时动作 + 点云），下方流程状态、计数、操作按钮。
 
 M0/M1 阶段：3D 机械臂跟随机械臂（仿真或真机）实时运动；拍照结果显示在 2D 图和 3D 点云里。
+右侧“机械臂手动操作”（ui/jog_panel.py）：速度调节、关节 −/+、拖动滑条、输入目标角度运动。
+每次刷新都对当前姿态做一次碰撞检查（robot/collision.py），撞到的连杆在 3D 里标红。
+右侧第二页“轨迹规划”（ui/traj_panel.py）：给定抓取点规划避障轨迹，3D 里总览、预演、逐点 / 连续执行。
 自动流程按钮在 M7 阶段接入状态机。
 """
 from __future__ import annotations
@@ -9,14 +12,17 @@ import logging
 
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QGridLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton, QSplitter,
-                               QVBoxLayout, QWidget)
+                               QTabWidget, QVBoxLayout, QWidget)
 
 from app.config import cfg
 from app.devices import devices
 from core.alarms import alarms
+from robot import collision
 from ui import style
+from ui.jog_panel import JogPanel
+from ui.traj_panel import TrajPanel
+from ui.widgets import show_bgr
 
 log = logging.getLogger(__name__)
 STEPS = ["空闲", "拍照", "识别", "选件", "抓取", "放置", "回避让位"]
@@ -48,7 +54,14 @@ class MonitorPage(QWidget):
         self.split = QSplitter()
         self.split.addWidget(self.img)
         self.split.addWidget(self.view3d_holder)
-        self.split.setSizes([500, 900])
+        self.jog = JogPanel()
+        self.traj = TrajPanel(self.jog)
+        self.tabs = QTabWidget()                  # 右侧：手动操作 / 轨迹规划
+        self.tabs.addTab(self.jog, "手动操作")
+        self.tabs.addTab(self.traj, "轨迹规划")
+        self.tabs.setMinimumWidth(400)
+        self.split.addWidget(self.tabs)
+        self.split.setSizes([400, 800, 440])
 
         # 流程步骤条
         steps = QHBoxLayout()
@@ -108,9 +121,18 @@ class MonitorPage(QWidget):
         from ui.scene3d import Scene3D
         self.scene = Scene3D(self)
         self.split.replaceWidget(1, self.scene)
+        self.jog.preview = self._preview
+        self.traj.scene = self.scene
         self.view3d_holder.deleteLater()
         if not self.scene.official_model:
-            log.warning("未找到 resources/robot/link*.stl，3D 机械臂使用简化模型（运行 tools/step_to_links.py 生成）")
+            log.warning("未找到 resources/robot/link*.stl，3D 机械臂使用简化模型（运行 tools/urdf_to_links.py 生成）")
+
+    def _preview(self, q, links) -> None:
+        """手动操作面板的 3D 预览：q 为 None 时隐藏。"""
+        if q is None:
+            self.scene.hide_ghost()
+        else:
+            self.scene.show_ghost(q, links)
 
     def set_step(self, index: int) -> None:
         for i, lb in enumerate(self.step_labels):
@@ -119,14 +141,15 @@ class MonitorPage(QWidget):
 
     def _tick(self) -> None:
         robot = devices.robot
-        if robot is None:
-            return
-        s = robot.state()
-        if not s.connected:
+        s = robot.state() if robot is not None else None
+        if s is None or not s.connected:
+            self.jog.set_offline()
             return
         from robot.base import ROBOT_MODES, SAFETY_MODES
         deg = np.degrees(s.q)
         self.lbl_joints.setText("关节角(°): " + "  ".join(f"{v:7.2f}" for v in deg))
+        hits = collision.checker().check(s.q)       # 当前姿态的碰撞检查，约 1 ms
+        self.jog.update_state(s, hits)
         self.lbl_tcp.setText("TCP(mm/°): " + "  ".join(
             f"{v:7.1f}" for v in [*(np.array(s.tcp[:3]) * 1000), *np.degrees(s.tcp[3:])]))
         self.lbl_mode.setText(f"模式: {ROBOT_MODES.get(s.robot_mode, s.robot_mode)}   "
@@ -134,7 +157,8 @@ class MonitorPage(QWidget):
         if self.scene is not None:
             c = cfg["robot"]
             magnet = bool(s.digital_out >> (c["magnet_do"] + (16 if c["magnet_on_tool"] else 0)) & 1)
-            self.scene.set_joints(s.q, alarm=s.safety_mode not in (1, 2, -1), magnet_on=magnet)
+            self.scene.set_joints(s.q, alarm=s.safety_mode not in (1, 2, -1), magnet_on=magnet,
+                                  hit_links={h.link for h in hits})
 
     def _stop(self) -> None:
         if devices.robot:
@@ -155,9 +179,5 @@ class MonitorPage(QWidget):
         if self.scene is not None:
             self.scene.set_point_cloud(frame.points.reshape(-1, 3), camera_to_base())
 
-    def show_image(self, bgr: np.ndarray) -> None:
-        rgb = np.ascontiguousarray(bgr[..., ::-1])
-        h, w, _ = rgb.shape
-        qimg = QImage(rgb.data, w, h, 3 * w, QImage.Format_RGB888).copy()
-        self.img.setPixmap(QPixmap.fromImage(qimg).scaled(self.img.size(), Qt.KeepAspectRatio,
-                                                           Qt.SmoothTransformation))
+    def show_image(self, bgr: np.ndarray | None) -> None:
+        show_bgr(self.img, bgr, "本帧没有 2D 图像")

@@ -36,13 +36,14 @@ class FakeElite:
         self.host = host
         self.ports = ports
         self._servers: list[socketserver.ThreadingTCPServer] = []
+        self._clients: list[socket.socket] = []     # 已连上的客户端，stop() 时一起断开（模拟拔网线 / 控制柜重启）
 
     # ------------------------------------------------------------------ 启停
     def start(self) -> "FakeElite":
         handlers = (self._dashboard_handler(), self._script_handler(), self._rtsi_handler())
         for port, handler in zip(self.ports, handlers):
             socketserver.ThreadingTCPServer.allow_reuse_address = True
-            srv = socketserver.ThreadingTCPServer((self.host, port), handler)
+            srv = socketserver.ThreadingTCPServer((self.host, port), self._track(handler))
             srv.daemon_threads = True
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             self._servers.append(srv)
@@ -52,7 +53,22 @@ class FakeElite:
         for s in self._servers:
             s.shutdown()
             s.server_close()
+        for c in self._clients:
+            try:
+                c.shutdown(socket.SHUT_RDWR)
+                c.close()
+            except OSError:
+                pass
         self.robot.disconnect()
+
+    def _track(self, handler):
+        fake = self
+
+        class T(handler):
+            def setup(self):
+                fake._clients.append(self.request)
+                super().setup()
+        return T
 
     # ------------------------------------------------------------------ 29999
     def _dashboard_handler(self):
