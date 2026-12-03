@@ -53,6 +53,10 @@ camera: {backend: mecheye, ip: 192.168.1.100}
 - 主监控右侧“轨迹规划”：输入（或随机生成）料框里的 6D 抓取位姿 → 规划轨迹 → 3D 里看轨迹和路点 → 预演 → 逐点或连续执行
 - 料框、放置位、电磁铁尺寸在 `config/system.yaml` 的 `scene.bin`、`scene.place`、`collision` 里改；详见方案 v0.19~v0.22
 
+## 中英文界面
+- 左侧导航栏底部的按钮切换中文 / English，选择会记住
+- 英文词表在 `resources/i18n/en.json`（`"中文": "English"`）；界面上还有中文没翻到，就在里面补一行，不用改代码
+
 ## 识别方式（自研 / Mech-Vision）
 - 视觉页“识别方式”下拉框切换，“识别测试”识别一次，3D 里显示每个工件的位姿（绿球 = 正、红球 = 反）
 - Mech-Vision 走它的标准接口（TCP、ASCII，端口 50000），Mech-Vision 里的设置见方案第 13.3 节

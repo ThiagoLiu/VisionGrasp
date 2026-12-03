@@ -103,6 +103,7 @@ class DevicePage(QWidget):
         row.addWidget(b_cap)
         grp = QHBoxLayout()
         self.groups = QComboBox()
+        self.groups.setProperty("i18n_skip", True)      # 相机参数组名，不翻译
         b_load = QPushButton("读取参数组")
         b_load.clicked.connect(self._load_groups)
         b_sel = QPushButton("切换")

@@ -4,11 +4,13 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QMainWindow, QStackedWidget, QWidget)
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QMainWindow, QPushButton, QStackedWidget,
+                               QVBoxLayout, QWidget)
 
+from app.config import save_local
 from app.devices import devices
 from core.alarms import alarms
-from ui import style
+from ui import i18n, style
 from ui.pages.calib import CalibPage
 from ui.pages.device import DevicePage
 from ui.pages.monitor import MonitorPage
@@ -41,10 +43,25 @@ class MainWindow(QMainWindow):
         self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.nav.setCurrentRow(0)
 
+        # 左下角的中 / 英切换按钮（按钮上写的是要切换到的语言）
+        self.btn_lang = QPushButton()
+        self.btn_lang.setObjectName("lang")
+        self.btn_lang.setProperty("i18n_skip", True)
+        self.btn_lang.setToolTip("切换界面语言 / Switch language")
+        self.btn_lang.clicked.connect(self._toggle_language)
+        self._lang_button_text()
+        left = QWidget()
+        left.setFixedWidth(150)
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(0, 0, 0, 0)
+        lv.setSpacing(0)
+        lv.addWidget(self.nav, 1)
+        lv.addWidget(self.btn_lang)
+
         central = QWidget()
         lay = QHBoxLayout(central)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.nav)
+        lay.addWidget(left)
         lay.addWidget(self.stack, 1)
         self.setCentralWidget(central)
 
@@ -68,6 +85,16 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"主界面启动耗时 {time.perf_counter() - self._t0:.2f} 秒", 8000)
         self.pages[0][1].init_3d()
         devices.connect_all()
+
+    def _lang_button_text(self) -> None:
+        self.btn_lang.setText("English" if i18n.language() == "zh" else "中文")
+
+    def _toggle_language(self) -> None:
+        lang = "en" if i18n.language() == "zh" else "zh"
+        i18n.set_language(lang)
+        save_local({"ui": {"language": lang}})
+        self._lang_button_text()
+        self.refresh_status()
 
     def refresh_status(self) -> None:
         s = devices.status

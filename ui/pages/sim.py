@@ -111,6 +111,7 @@ class SimPage(QWidget):
 
         # ---- 场景列表
         self.scene_list = QListWidget()
+        self.scene_list.setProperty("i18n_skip", True)  # 场景名是用户起的，不翻译
         self.scene_list.currentTextChanged.connect(self._scene_selected)
         b_new, b_ren, b_del = QPushButton("新建"), QPushButton("重命名"), QPushButton("删除")
         b_new.clicked.connect(self._new_scene)
@@ -123,6 +124,7 @@ class SimPage(QWidget):
 
         # ---- 场景里的拍照数据
         self.frame_list = QListWidget()
+        self.frame_list.setProperty("i18n_skip", True)  # 文件名，不翻译
         self.frame_list.currentRowChanged.connect(self._frame_selected)
         b_imp, b_fdel = QPushButton("导入文件…"), QPushButton("删除")
         b_imp.clicked.connect(self._import)

@@ -10,13 +10,25 @@ T0 = time.perf_counter()
 
 
 def main() -> int:
+    from pathlib import Path
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
     from app import log as applog
     applog.setup()
 
+    if sys.platform == "win32":
+        # 让任务栏显示本程序图标，而不是 python.exe 的图标
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("VisionGrasp")
+
     app = QApplication(sys.argv)
     app.setApplicationName("VisionGrasp")
+    app.setWindowIcon(QIcon(str(Path(__file__).parent / "resources" / "logo" / "logo.ico")))
+
+    from app.config import cfg
+    from ui import i18n
+    i18n.install(app, cfg.get("ui", {}).get("language", "zh"))   # 中英文切换，见 ui/i18n.py
 
     from ui.main_window import MainWindow
     win = MainWindow(startup_t0=T0)

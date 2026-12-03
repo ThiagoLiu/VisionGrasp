@@ -54,6 +54,7 @@ collision:                   # 碰撞检测（robot/collision.py）：每次运�
 
 ui:
   fps_3d: 20                 # 3D 视图刷新频率
+  language: zh               # 界面语言：zh / en（左下角按钮切换，会存进 local.yaml）
 
 scene:                       # 3D 视图里的现场布置（只用于显示）
   # 试验台：柜式（中空，长边两侧有柜门），机械臂装在台面上，台子水平放在地面上。机械臂基座坐标原点在台面上
