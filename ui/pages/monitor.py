@@ -1,10 +1,10 @@
-"""主监控页：左边 2D 图，右边 3D 场景（机械臂实时动作 + 点云），下方流程状态、计数、操作按钮。
+"""主界面：左边 2D 图，中间 3D 场景（机械臂实时动作 + 点云），右边手动操作 / 轨迹规划，下方流程状态。
 
 M0/M1 阶段：3D 机械臂跟随机械臂（仿真或真机）实时运动；拍照结果显示在 2D 图和 3D 点云里。
 右侧“机械臂手动操作”（ui/jog_panel.py）：速度调节、关节 −/+、拖动滑条、输入目标角度运动。
 每次刷新都对当前姿态做一次碰撞检查（robot/collision.py），撞到的连杆在 3D 里标红。
 右侧第二页“轨迹规划”（ui/traj_panel.py）：给定抓取点规划避障轨迹，3D 里总览、预演、逐点 / 连续执行。
-自动流程按钮在 M7 阶段接入状态机。
+拍照在“设备”页，停止在右侧手动操作面板，复位报警在“记录”页；启动 / 暂停等自动流程按钮在 M7 阶段再加。
 """
 from __future__ import annotations
 
@@ -12,8 +12,7 @@ import logging
 
 import numpy as np
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import (QGridLayout, QGroupBox, QHBoxLayout, QLabel, QPushButton, QSplitter,
-                               QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSplitter, QTabWidget, QVBoxLayout, QWidget
 
 from app.config import cfg
 from app.devices import devices
@@ -74,41 +73,9 @@ class MonitorPage(QWidget):
             self.step_labels.append(lb)
         self.set_step(0)
 
-        # 计数和机械臂实时数据
-        info = QGroupBox("运行信息")
-        g = QGridLayout(info)
-        self.lbl_count = QLabel("本箱 0   本班 0   累计 0")
-        self.lbl_joints = QLabel("关节角: -")
-        self.lbl_tcp = QLabel("TCP: -")
-        self.lbl_mode = QLabel("模式: -")
-        for i, w in enumerate((self.lbl_count, self.lbl_mode, self.lbl_joints, self.lbl_tcp)):
-            g.addWidget(w, i // 2, i % 2)
-
-        # 操作按钮（M7 接入自动流程）
-        btns = QHBoxLayout()
-        self.btn_start = QPushButton("启动")
-        self.btn_start.setObjectName("primary")
-        self.btn_pause = QPushButton("暂停")
-        self.btn_stop = QPushButton("停止")
-        self.btn_stop.setObjectName("danger")
-        self.btn_reset = QPushButton("复位报警")
-        self.btn_place_err = QPushButton("放置异常")
-        self.btn_capture = QPushButton("拍照")
-        for b in (self.btn_start, self.btn_pause, self.btn_stop, self.btn_reset, self.btn_place_err, self.btn_capture):
-            b.setMinimumHeight(44)
-            btns.addWidget(b)
-        for b in (self.btn_start, self.btn_pause, self.btn_place_err):
-            b.setEnabled(False)
-            b.setToolTip("自动流程在 M7 阶段接入")
-        self.btn_reset.clicked.connect(alarms.reset)
-        self.btn_stop.clicked.connect(self._stop)
-        self.btn_capture.clicked.connect(self.capture)
-
         lay = QVBoxLayout(self)
         lay.addWidget(self.split, 1)
         lay.addLayout(steps)
-        lay.addWidget(info)
-        lay.addLayout(btns)
 
         # 定时把机械臂实时姿态刷新到 3D 视图
         self.timer = QTimer(self)
@@ -145,24 +112,13 @@ class MonitorPage(QWidget):
         if s is None or not s.connected:
             self.jog.set_offline()
             return
-        from robot.base import ROBOT_MODES, SAFETY_MODES
-        deg = np.degrees(s.q)
-        self.lbl_joints.setText("关节角(°): " + "  ".join(f"{v:7.2f}" for v in deg))
         hits = collision.checker().check(s.q)       # 当前姿态的碰撞检查，约 1 ms
         self.jog.update_state(s, hits)
-        self.lbl_tcp.setText("TCP(mm/°): " + "  ".join(
-            f"{v:7.1f}" for v in [*(np.array(s.tcp[:3]) * 1000), *np.degrees(s.tcp[3:])]))
-        self.lbl_mode.setText(f"模式: {ROBOT_MODES.get(s.robot_mode, s.robot_mode)}   "
-                              f"安全: {SAFETY_MODES.get(s.safety_mode, s.safety_mode)}")
         if self.scene is not None:
             c = cfg["robot"]
             magnet = bool(s.digital_out >> (c["magnet_do"] + (16 if c["magnet_on_tool"] else 0)) & 1)
             self.scene.set_joints(s.q, alarm=s.safety_mode not in (1, 2, -1), magnet_on=magnet,
                                   hit_links={h.link for h in hits})
-
-    def _stop(self) -> None:
-        if devices.robot:
-            devices.robot.stop()
 
     def capture(self) -> None:
         """拍一张照，显示 2D 图和点云。"""

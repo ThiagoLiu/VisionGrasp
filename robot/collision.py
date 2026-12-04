@@ -163,13 +163,8 @@ class CollisionChecker:
         self.other_a = self.other_b = self.other_r = np.zeros((0, 3))
         sr = scene.get("second_robot") or {}
         if sr.get("show", False):
-            ox, oy = scene.get("robot_on_table_xy", [0.0, 0.0])
-            x, y = sr.get("xy_on_table", [0.6, 0.0])
-            yaw = np.radians(sr.get("yaw_deg", 0))
-            base = np.eye(4)
-            base[:2, :2] = [[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]]
-            base[:2, 3] = (x - ox, y - oy)
-            other = _world_capsules(np.radians(sr.get("joints_deg", [0, -90, 0, -90, 0, 0])), 0, 0, base)
+            other = _world_capsules(np.radians(sr.get("joints_deg", [0, -90, 0, -90, 0, 0])), 0, 0,
+                                    second_robot_base(scene))
             self.other_a = np.array([c[1] for c in other])
             self.other_b = np.array([c[2] for c in other])
             self.other_r = np.array([c[3] for c in other])
@@ -248,15 +243,42 @@ class CollisionChecker:
         return None
 
 
+def _yaw_pose(x: float, y: float, yaw_deg: float) -> np.ndarray:
+    t = np.eye(4)
+    a = np.radians(yaw_deg)
+    t[:2, :2] = [[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]]
+    t[:2, 3] = (x, y)
+    return t
+
+
+def table_to_base(scene: dict) -> np.ndarray:
+    """台面坐标系 → 我们机械臂基座坐标系（4x4）。
+
+    台面坐标系：原点在台面中心（台面高度），X 沿长边向右，Y 朝里（-Y 是人站的前面），Z 朝上。
+    机械臂在台面上的位置 robot_on_table_xy、朝向 robot_yaw_deg 都在台面坐标系里给：
+    朝向 0 = 基座 X 轴沿台面 X；-90 = 顺时针转 90°（俯视），基座 X 轴朝台子前面。
+    """
+    x, y = scene.get("robot_on_table_xy", [0.0, 0.0])
+    return np.linalg.inv(_yaw_pose(x, y, scene.get("robot_yaw_deg", 0)))
+
+
+def second_robot_base(scene: dict) -> np.ndarray:
+    """另一台机械臂的基座在我们基座坐标系里的位姿（它的位置、朝向也在台面坐标系里给）。"""
+    c = scene.get("second_robot") or {}
+    x, y = c.get("xy_on_table", [0.6, 0.0])
+    return table_to_base(scene) @ _yaw_pose(x, y, c.get("yaw_deg", 0))
+
+
 def scene_boxes(scene: dict) -> list[tuple[str, tuple]]:
     """现场的长方体：柜子、地面、料框（4 面框壁 + 底 + 支架）、放置台。返回 [(名字, (xmin,xmax,ymin,ymax,zmin,zmax))]。
 
     3D 显示也用这份数据，保证看到的和碰撞检测用的一致。坐标都是我们机械臂的基座坐标系，米。
     """
     lx, ly, h = scene.get("table_size", [2.3, 1.4, 0.7])
-    ox, oy = scene.get("robot_on_table_xy", [0.0, 0.0])
-    cx, cy = -ox, -oy
-    boxes = [("柜子台面", (cx - lx / 2, cx + lx / 2, cy - ly / 2, cy + ly / 2, -h, 0.0)),
+    t = table_to_base(scene)            # 台子转到基座坐标系（朝向是 90° 的倍数时仍是正放的长方体）
+    corners = np.array([[sx * lx / 2, sy * ly / 2, 0, 1] for sx in (-1, 1) for sy in (-1, 1)]) @ t.T
+    (x0, y0), (x1, y1) = corners[:, :2].min(0), corners[:, :2].max(0)
+    boxes = [("柜子台面", (x0, x1, y0, y1, -h, 0.0)),
              ("地面", (-10, 10, -10, 10, -h - 1.0, -h))]
     bin_ = scene.get("bin") or {}
     if bin_.get("show", False):

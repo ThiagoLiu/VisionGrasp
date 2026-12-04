@@ -32,6 +32,7 @@ class FakeElite:
         self.robot = SimRobot()
         self.robot.connect()
         self.register0 = 0
+        self._program = 0       # 第几个 def 脚本：新的 def 脚本会停掉正在执行的那个（和真控制器一样）
         self.remote = True
         self.host = host
         self.ports = ports
@@ -119,11 +120,18 @@ class FakeElite:
     def _run_script(self, prog: str) -> None:
         """逐行执行脚本：运动交给 SimRobot，寄存器写入记下来。"""
         lines = [ln.strip() for ln in prog.splitlines()[1:]]
+        me = None
         if prog.startswith("def"):
+            self._program += 1
+            me = self._program
             self.robot.stop()
         for ln in lines:
+            if me is not None and me != self._program:       # 被新的 def 脚本停掉了，后面的不再执行
+                return
             if ln.startswith("write_output_integer_register"):
                 self.robot.wait_done(60)
+                if me is not None and me != self._program:
+                    return
                 self.register0 = int(ln.split(",")[1].strip(" )"))
             elif ln.startswith("stopj"):
                 self.robot.stop()

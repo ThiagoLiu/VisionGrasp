@@ -90,11 +90,12 @@ class Scene3D(QtInteractor):
 
         机械臂装在台面上，基座原点就在台面上。尺寸见 config 的 scene。只用于显示，柜门画成关着的。
         """
+        from robot.collision import table_to_base
         sc = cfg.get("scene") or {}
         lx, ly, h = sc.get("table_size", [2.3, 1.4, 0.7])
-        ox, oy = sc.get("robot_on_table_xy", [0.0, 0.0])
         doors = int(sc.get("doors_per_side", 3))
-        cx, cy = -ox, -oy                      # 台面中心在基座坐标系里的位置
+        tb = table_to_base(sc)                 # 先在台面坐标系里画，再整体转到基座坐标系
+        cx, cy = 0.0, 0.0
         x0, x1, y0, y1 = cx - lx / 2, cx + lx / 2, cy - ly / 2, cy + ly / 2
         top_t, wall, base_h = 0.04, 0.02, 0.06  # 台面厚、柜板厚、底部踢脚高
         z_top, z_floor = -top_t, -h
@@ -102,15 +103,18 @@ class Scene3D(QtInteractor):
         def box(b):
             return pv.Box(bounds=b)
 
+        def add(mesh, **kw):
+            self.add_mesh(mesh.transform(tb, inplace=False), **kw)
+
         # 台面（四周比柜体多出 2 cm）
-        self.add_mesh(box((x0, x1, y0, y1, z_top, -0.001)), color="#8a929c", specular=0.2)
+        add(box((x0, x1, y0, y1, z_top, -0.001)), color="#8a929c", specular=0.2)
         # 柜体：左右侧板 + 前后框 + 底板，中间空心
         e = 0.02
         body = [box((x0 + e, x0 + e + wall, y0 + e, y1 - e, z_floor, z_top)),           # 左侧板
                 box((x1 - e - wall, x1 - e, y0 + e, y1 - e, z_floor, z_top)),           # 右侧板
                 box((x0 + e, x1 - e, y0 + e, y1 - e, z_floor, z_floor + base_h)),       # 底座（踢脚）
                 box((x0 + e, x1 - e, y0 + e, y1 - e, z_top - 0.05, z_top - 0.03))]      # 顶部横梁
-        self.add_mesh(pv.merge(body), color="#3a4049")
+        add(pv.merge(body), color="#3a4049")
         # 柜门：长边两侧各 doors 扇，门缝 6 mm，每扇门一个把手
         gap, door_t = 0.006, 0.018
         dz0, dz1 = z_floor + base_h + gap, z_top - gap
@@ -126,24 +130,20 @@ class Scene3D(QtInteractor):
                 hx = b - 0.06 if k % 2 == 0 else a + 0.06   # 把手靠门缝一侧
                 hy = sorted((yo, yo + side * 0.025))
                 handles.append(box((hx - 0.012, hx + 0.012, hy[0], hy[1], dz1 - 0.25, dz1 - 0.07)))
-        self.add_mesh(pv.merge(panels), color="#7a8390", specular=0.15)
-        self.add_mesh(pv.merge(handles), color="#c9ced6", specular=0.6)
+        add(pv.merge(panels), color="#7a8390", specular=0.15)
+        add(pv.merge(handles), color="#c9ced6", specular=0.6)
         # 地面：实心灰色地板 + 0.5 米网格线
-        self.add_mesh(pv.Plane(center=(cx, cy, z_floor - 0.002), i_size=8, j_size=8), color="#2f343c")
-        self.add_mesh(pv.Plane(center=(cx, cy, z_floor), i_size=8, j_size=8, i_resolution=16, j_resolution=16),
-                      color="#4a515c", style="wireframe", opacity=0.6)
+        add(pv.Plane(center=(cx, cy, z_floor - 0.002), i_size=8, j_size=8), color="#2f343c")
+        add(pv.Plane(center=(cx, cy, z_floor), i_size=8, j_size=8, i_resolution=16, j_resolution=16),
+            color="#4a515c", style="wireframe", opacity=0.6)
 
     def _add_second_robot(self, meshes) -> None:
         """台面右侧的另一台同型号机械臂：只按配置摆一个固定姿态，不连接、不跟随。"""
+        from robot.collision import second_robot_base
         c = (cfg.get("scene") or {}).get("second_robot") or {}
         if not c.get("show", False):
             return
-        ox, oy = (cfg.get("scene") or {}).get("robot_on_table_xy", [0.0, 0.0])
-        x, y = c.get("xy_on_table", [0.6, 0.0])
-        base = np.eye(4)                                   # 它的基座在我们基座坐标系里的位姿
-        yaw = np.radians(c.get("yaw_deg", 0))
-        base[:2, :2] = [[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]]
-        base[:2, 3] = (x - ox, y - oy)
+        base = second_robot_base(cfg.get("scene") or {})      # 它的基座在我们基座坐标系里的位姿
         q = np.radians(c.get("joints_deg", [0, -90, 0, -90, 0, 0]))   # 默认竖直
         for m, color, f in zip(meshes, LINK_COLORS, [np.eye(4), *kin.fk_all(q)]):
             self.add_mesh(m, color=color, smooth_shading=True, specular=0.3).user_matrix = base @ f
@@ -210,10 +210,13 @@ class Scene3D(QtInteractor):
 
     def reset_view(self) -> None:
         """默认视角：从试验台前上方看过去，两台机械臂、料框都在画面里（相机位置, 观察中心, 向上方向）。"""
-        ox, oy = (cfg.get("scene") or {}).get("robot_on_table_xy", [0.0, 0.0])
-        cx, cy = -ox, -oy                                  # 台面中心
-        # 观察中心往左偏一点（料框在柜子左侧），从左前上方看，料框里面也看得到
-        self.camera_position = [(cx + 1.6, cy - 5.6, 3.6), (cx - 0.35, cy, 0.3), (0, 0, 1)]
+        from robot.collision import table_to_base
+        tb = table_to_base(cfg.get("scene") or {})          # 下面的点在台面坐标系里给（-Y 是台子前面）
+
+        def at(p):
+            return tuple((tb @ [*p, 1.0])[:3])
+        # 观察中心往左偏一点（料框在柜子左侧），从前上方偏右看，料框里面也看得到
+        self.camera_position = [at((1.6, -5.6, 3.6)), at((-0.35, 0.0, 0.3)), (0, 0, 1)]
 
     # ------------------------------------------------------------------ 机械臂
     def set_joints(self, q, alarm: bool = False, magnet_on: bool = False, hit_links=()) -> None:
@@ -304,17 +307,50 @@ class CloudView(QtInteractor):
         self._overlays.append(self.add_mesh(pv.Box(bounds=bounds), color=color, style="wireframe", line_width=2))
         self.render()
 
+    def edit_box(self, bounds, callback) -> None:
+        """可拖动的长方体（调整 ROI 用，和 Mech-Vision 的 3D ROI 一样）：拖面上的小球改大小，拖中间移动。
+
+        每次松开鼠标调用 callback(bounds)，bounds = (xmin, xmax, ymin, ymax, zmin, zmax)。框不能旋转。
+        """
+        self.clear_box_widgets()
+        self.add_box_widget(lambda box: callback(tuple(box.bounds)), bounds=bounds, factor=1.0,
+                            rotation_enabled=False, color="#f5a524", interaction_event="end")
+        self.render()
+
+    def stop_edit_box(self) -> None:
+        self.clear_box_widgets()
+        self.render()
+
     def show_grasps(self, grasps, radius: float = 0.015, best_color: str = "#e5484d",
-                    color: str = "#3ddc97") -> None:
-        """显示抓取点：圆盘（电磁铁吸合面大小）+ 法向箭头。第一个（得分最高）用红色。"""
+                    color: str = "#3ddc97", selected: int = -1, numbers: bool = False) -> None:
+        """显示抓取点：圆盘（电磁铁吸合面大小）+ 法向箭头。
+
+        第一个（首选）红色，其余绿色，selected 那个黄色；numbers=True 时标序号。
+        """
         for i, g in enumerate(grasps):
             c = best_color if i == 0 else color
+            if i == selected:
+                c = "#f5a524"
             disk = pv.Disc(center=g.position + g.normal * 0.0005, inner=0, outer=radius, normal=g.normal, c_res=24)
             arrow = pv.Arrow(start=g.position, direction=g.normal, scale=radius * 2.5,
                              tip_length=0.25, tip_radius=0.08, shaft_radius=0.03)
-            self._overlays.append(self.add_mesh(disk, color=c, opacity=0.7))
-            self._overlays.append(self.add_mesh(arrow, color=c))
+            self._overlays.append(self.add_mesh(disk, color=c, opacity=0.7, pickable=False))
+            self._overlays.append(self.add_mesh(arrow, color=c, pickable=False))
+        if numbers and len(grasps):
+            tips = np.array([g.position + g.normal * radius * 2.7 for g in grasps])
+            self._overlays.append(self.add_point_labels(tips, [str(i + 1) for i in range(len(grasps))],
+                                                        font_size=14, text_color="white", shape_opacity=0.4,
+                                                        show_points=False, pickable=False))
         self.render()
+
+    def start_pick(self, callback) -> None:
+        """进入点选模式：在点云上单击左键，callback(点坐标 np.ndarray) 被调用。拖动仍然是旋转视角。"""
+        self.disable_picking()
+        self.enable_point_picking(callback=lambda p, *_: callback(np.asarray(p, dtype=float)), left_clicking=True,
+                                  use_picker=True, show_message=False, show_point=False, tolerance=0.01)
+
+    def stop_pick(self) -> None:
+        self.disable_picking()
 
     def show_poses(self, poses, texts=(), size: float = 0.06, colors=()) -> None:
         """显示识别出的工件位姿：每个位姿画三根坐标轴（X 红、Y 绿、Z 蓝）、一个小球和文字标签。"""

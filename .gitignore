@@ -26,3 +26,6 @@ config/local.yaml
 # 编辑器
 .vscode/
 .idea/
+
+# Mech-Vision 工程（客户现场方案，514 MB，含整幅扫描），不进版本库
+docs/管梁螺母点焊项目Mech-Vision方案/

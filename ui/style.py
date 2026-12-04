@@ -17,9 +17,6 @@ QPushButton:hover { background: #3f4652; }
 QPushButton:pressed { background: #2f6fbf; }
 QPushButton:disabled { color: #6b7380; }
 QPushButton#primary { background: #2f6fbf; border-color: #2f6fbf; }
-QPushButton#lang { background: #1b1e23; border: none; border-top: 1px solid #3a404a; border-radius: 0;
-    padding: 10px; color: #9aa4b2; }
-QPushButton#lang:hover { color: white; }
 QPushButton#danger { background: #a8333a; border-color: #a8333a; }
 QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox { background: #1b1e23; border: 1px solid #4a525e;
     border-radius: 4px; padding: 4px; }

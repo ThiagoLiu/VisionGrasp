@@ -18,7 +18,7 @@ def app():
 
 def test_json_valid():
     table = json.loads((RESOURCE_DIR / "i18n" / "en.json").read_text(encoding="utf-8"))
-    assert table["主监控"] == "Monitor"
+    assert table["主界面"] == "Home"
 
 
 def test_tr(app):

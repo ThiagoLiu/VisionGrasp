@@ -76,12 +76,14 @@ class SimRobot(RobotBase):
         with self._lock:
             self._queue.clear()
 
-    def wait_done(self, timeout: float) -> bool:
+    def wait_done(self, timeout: float, cancel=None) -> bool:
         end = time.time() + timeout
         while time.time() < end:
             with self._lock:
                 if not self._queue:
                     return True
+            if cancel is not None and cancel.is_set():
+                return False
             time.sleep(0.01)
         return False
 

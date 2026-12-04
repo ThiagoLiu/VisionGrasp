@@ -118,3 +118,35 @@ def test_place_yaw_free():
     got, want = released_frame(plan, g, chk), pl.place_pose()
     assert np.linalg.norm(got[:3, 3] - want[:3, 3]) < 0.002
     assert got[:3, 2] @ want[:3, 2] > 0.9999            # 法向对上
+
+
+def test_edit_waypoint():
+    """手动调整路点：关节运动的点能移动（姿态不变、标记手动），直线段的点不能动，够不到 / 会撞的位置拒绝。"""
+    pl, chk = make()
+    plan = pl.plan_pick(HOME, pose(-0.8, 0.0, -0.20))
+    i = next(k for k, w in enumerate(plan.points) if not pl.editable(plan, k))
+    before = tip(plan.points[i].q, chk)
+    pl.move_waypoint(plan, i, before[:3, 3] + [0, 0, 0.03])
+    after = tip(plan.points[i].q, chk)
+    assert np.allclose(after[:3, 3], before[:3, 3] + [0, 0, 0.03], atol=1e-4)
+    assert np.allclose(after[:3, :3], before[:3, :3], atol=1e-3)
+    assert plan.points[i].manual
+    check_plan(plan, pl, chk)
+    k = next(k for k, w in enumerate(plan.points) if w.linear)
+    with pytest.raises(P.PlanError):
+        pl.move_waypoint(plan, k, tip(plan.points[k].q, chk)[:3, 3])
+    with pytest.raises(P.PlanError):
+        pl.move_waypoint(plan, i, [5.0, 0, 0])                  # 够不到
+    n = len(plan.points)
+    pl.delete_waypoint(plan, i)
+    assert len(plan.points) == n - 1
+
+
+def test_rotated_mount():
+    """机械臂顺时针转 90° 装：台子、另一台机械臂都按台面坐标系换算到基座坐标系。"""
+    from robot.collision import scene_boxes, second_robot_base
+    sc = {**SCENE, "robot_on_table_xy": [-0.85, -0.40], "robot_yaw_deg": -90,
+          "second_robot": {**SCENE["second_robot"], "xy_on_table": [0.85, -0.40], "yaw_deg": -90}}
+    table = dict(scene_boxes(sc))["柜子台面"]
+    assert np.allclose(table[:4], [-1.10, 0.30, -0.30, 2.00])     # 前沿在基座 +X 0.3 m，左沿在基座 -Y 0.3 m
+    assert np.allclose(second_robot_base(sc), [[1, 0, 0, 0], [0, 1, 0, 1.7], [0, 0, 1, 0], [0, 0, 0, 1]], atol=1e-9)

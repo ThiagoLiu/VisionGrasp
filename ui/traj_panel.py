@@ -1,9 +1,11 @@
-"""主监控页右侧的"轨迹规划"面板：给定抓取点 → 规划避障轨迹 → 3D 里总览 → 预演 → 逐点或连续执行。
+"""主界面右侧的"轨迹规划"面板：给定抓取点 → 规划避障轨迹 → 3D 里总览 → 预演 → 逐点或连续执行。
 
 - 抓取位姿（6D：X Y Z + Rx Ry Rz）：原点 = 工件表面抓取点，Z = 表面法向朝外，X/Y 随工件；现在手动输入或随机生成，
   以后由视觉识别给出（工件位姿 × 工件模型上的抓取点）。放置位也是 6D（config 的 scene.place），放下时工件正好到位
 - 规划：robot/planner.py（分段 + RRT-Connect 绕障 + 捷径简化），在后台线程里算，不卡界面
 - 3D：电磁铁末端的轨迹折线 + 编号路点，不同的段不同颜色；点表格里的一行，半透明机械臂停到那个路点
+- 手动调整：选中一个路点，改 X/Y/Z 后点“移动路点”（姿态不变，检查够得到、不碰撞），或“删除路点”。
+  直线段（下降抓取、提起、下降放置、离开）和直线段起点由抓取 / 放置位姿决定，不能调
 - 预演：半透明机械臂在 3D 里把整条轨迹走一遍，真机不动
 - 执行：
   · 逐点：每个路点停一下再走下一个（调试用）；"下一点"一次只走一个点
@@ -32,8 +34,8 @@ LINE_SPEED = 0.25       # 速度 100% 时直线运动的速度 m/s
 class _Bridge(QObject):
     """后台线程 → 界面线程。"""
     planned = Signal(object, str)       # (Plan 或 None, 错误信息)
-    progress = Signal(int)              # 执行到第几个路点（-1 = 结束）
-    message = Signal(str)
+    progress = Signal(int, int)         # (第几次执行, 执行到第几个路点；-1 = 结束)
+    message = Signal(int, str)          # (第几次执行, 文字)
 
 
 class TrajPanel(QWidget):
@@ -45,10 +47,11 @@ class TrajPanel(QWidget):
         self.next_idx = 0               # "下一点"要走的路点
         self._stop = threading.Event()
         self._busy = False
+        self._run_id = 0                # 第几次执行：点“停止”后旧的后台线程发来的消息就不理了
         self.bridge = _Bridge()
         self.bridge.planned.connect(self._on_planned)
         self.bridge.progress.connect(self._on_progress)
-        self.bridge.message.connect(lambda t: self.lbl.setText(t))
+        self.bridge.message.connect(lambda rid, t: rid == self._run_id and self.lbl.setText(t))
         v = QVBoxLayout(self)
 
         # 抓取点
@@ -119,6 +122,33 @@ class TrajPanel(QWidget):
         self.table.itemSelectionChanged.connect(self._on_select)
         v.addWidget(self.table, 1)
 
+        # 手动调整选中的路点
+        ed = QHBoxLayout()
+        self.edit_xyz = []
+        for name in "XYZ":
+            sp = QDoubleSpinBox()
+            sp.setRange(-2000, 2000)
+            sp.setDecimals(0)
+            sp.setSingleStep(10)
+            sp.setSuffix(" mm")
+            sp.setToolTip(f"选中路点电磁铁末端的 {name}（基座坐标系）")
+            self.edit_xyz.append(sp)
+            ed.addWidget(QLabel(name))
+            ed.addWidget(sp, 1)
+        v.addLayout(ed)
+        self.b_move_pt = QPushButton("移动路点")
+        self.b_move_pt.clicked.connect(self._move_point)
+        self.b_del_pt = QPushButton("删除路点")
+        self.b_del_pt.clicked.connect(self._delete_point)
+        row = QHBoxLayout()
+        row.addWidget(self.b_move_pt)
+        row.addWidget(self.b_del_pt)
+        v.addLayout(row)
+        self.lbl_edit = QLabel("选中表格里的一个路点，可以改坐标后“移动路点”，或“删除路点”")
+        self.lbl_edit.setWordWrap(True)
+        self.lbl_edit.setStyleSheet("color:#8f99a6;")
+        v.addWidget(self.lbl_edit)
+
         self._anim = QTimer(self)
         self._anim.timeout.connect(self._anim_step)
         self._anim_qs = []
@@ -184,11 +214,20 @@ class TrajPanel(QWidget):
             return
         self.lbl.setStyleSheet("")
         self.lbl.setText("\n".join(plan.info))
+        self._show_plan()
+        self._set_buttons()
+
+    def _show_plan(self, select: int = -1) -> None:
+        """路点表 + 3D 轨迹按 self.plan 重画（规划完、手动调整后都调用）。"""
+        plan = self.plan
         tl = planning.planner().chk.tool_len
         tips = plan.tip_positions(tl)
         self.table.setRowCount(len(plan.points))
         for i, (w, p) in enumerate(zip(plan.points, tips)):
-            vals = [str(i + 1), w.seg, *(f"{v * 1000:.0f}" for v in p), w.action or ("直线" if w.linear else "")]
+            kind = w.action or ("直线" if w.linear else "")
+            if w.manual:
+                kind = (kind + " 手动").strip()
+            vals = [str(i + 1), w.seg, *(f"{v * 1000:.0f}" for v in p), kind]
             for c, text in enumerate(vals):
                 it = QTableWidgetItem(text)
                 it.setTextAlignment(Qt.AlignCenter)
@@ -198,16 +237,50 @@ class TrajPanel(QWidget):
             start = (kin.fk(plan.q_start) @ planning._tool(tl))[:3, 3]
             self.scene.show_path(start, tips, [w.seg for w in plan.points],
                                  frames=[self.grasp(), planning.planner().place_pose()])   # 抓取、放置位姿的坐标轴
-        self._set_buttons()
+        if 0 <= select < len(plan.points):
+            self.table.selectRow(select)
 
     def _on_select(self) -> None:
-        rows = self.table.selectionModel().selectedRows()
-        if not rows or self.plan is None or self.scene is None:
+        self._set_buttons()
+        i = self._selected()
+        if i < 0:
             return
-        i = rows[0].row()
         w = self.plan.points[i]
-        self.scene.show_ghost(w.q)
-        self.scene.mark_path_point((kin.fk(w.q) @ planning._tool(planning.planner().chk.tool_len))[:3, 3])
+        tip = (kin.fk(w.q) @ planning._tool(planning.planner().chk.tool_len))[:3, 3]
+        for sp, v in zip(self.edit_xyz, tip):
+            sp.setValue(v * 1000)
+        why = planning.planner().editable(self.plan, i)
+        self.lbl_edit.setText(f"第 {i + 1} 个路点：" + (why or "可以调整，改坐标后点“移动路点”，或“删除路点”"))
+        if self.scene:
+            self.scene.show_ghost(w.q)
+            self.scene.mark_path_point(tip)
+
+    # ------------------------------------------------------------------ 手动调整路点
+    def _selected(self) -> int:
+        rows = self.table.selectionModel().selectedRows()
+        return rows[0].row() if rows and self.plan is not None and rows[0].row() < len(self.plan.points) else -1
+
+    def _edit_point(self, func, done_text: str) -> None:
+        i = self._selected()
+        if i < 0:
+            return
+        if 0 < self.next_idx and i < self.next_idx:
+            QMessageBox.warning(self, "提示", "这个路点已经走过了，请重新规划后再调整")
+            return
+        try:
+            func(i)
+        except planning.PlanError as e:
+            QMessageBox.warning(self, "不能调整", str(e))
+            return
+        self._show_plan(min(i, len(self.plan.points) - 1))
+        self.lbl_edit.setText(done_text.format(n=i + 1) + "，已检查够得到、不碰撞")
+
+    def _move_point(self) -> None:
+        xyz = [sp.value() / 1000 for sp in self.edit_xyz]
+        self._edit_point(lambda i: planning.planner().move_waypoint(self.plan, i, xyz), "第 {n} 个路点已移动")
+
+    def _delete_point(self) -> None:
+        self._edit_point(lambda i: planning.planner().delete_waypoint(self.plan, i), "第 {n} 个路点已删除")
 
     # ------------------------------------------------------------------ 预演
     def _preview(self) -> None:
@@ -273,7 +346,9 @@ class TrajPanel(QWidget):
         self._start(r, self.next_idx, self.next_idx + 1, False)
 
     def _start(self, r, i0: int, i1: int, continuous: bool) -> None:
-        self._stop.clear()
+        self._stop = stop = threading.Event()      # 每次执行一个新的停止标志
+        self._run_id += 1
+        rid = self._run_id
         self._busy = True
         self._set_buttons()
         plan, rcfg = self.plan, cfg["robot"]
@@ -285,34 +360,38 @@ class TrajPanel(QWidget):
         def work():
             try:
                 if continuous:
-                    self.bridge.message.emit("连续执行中……")
+                    self.bridge.message.emit(rid, "连续执行中……")
                     r.run_program(planning.to_program(plan, rcfg, speed, acc, line_speed, blend))
-                    if not r.wait_done(600):
-                        raise RuntimeError("连续执行没有完成（超时、保护停止或被停止）")
-                    self.bridge.progress.emit(len(plan.points) - 1)
+                    if not r.wait_done(600, cancel=stop):
+                        raise RuntimeError(_why_stopped(r, stop))
+                    self.bridge.progress.emit(rid, len(plan.points) - 1)
                 else:
                     for i in range(i0, i1):
-                        if self._stop.is_set():
+                        if stop.is_set():
                             break
                         w = plan.points[i]
                         if w.linear:
                             r.move_line(kin.matrix_to_pose6(kin.fk(w.q)), speed=line_speed, acc=acc / 2)
                         else:
                             r.move_joint(w.q, speed=speed, acc=acc)
-                        if not r.wait_done(120):
-                            raise RuntimeError(f"第 {i + 1} 个路点没有走到（超时、保护停止或被停止）")
+                        if not r.wait_done(120, cancel=stop):
+                            raise RuntimeError(f"第 {i + 1} 个路点没有走到：{_why_stopped(r, stop)}")
                         if w.action:
                             r.set_do(rcfg["magnet_do"], w.action == "吸合", tool=rcfg["magnet_on_tool"])
-                            self._stop.wait(0.3)
-                        self.bridge.progress.emit(i)
+                            stop.wait(0.3)
+                        self.bridge.progress.emit(rid, i)
             except Exception as e:
-                alarms.raise_("E306", str(e))
-                self.bridge.message.emit(f"执行中断：{e}")
+                if not stop.is_set():                   # 点“停止”引起的中断不算报警
+                    alarms.raise_("E306", str(e))
+                self.bridge.message.emit(rid, f"执行中断：{e}。处理好以后（急停要先复位、再上电松闸），"
+                                              "点“规划轨迹”从当前位置重新规划")
             finally:
-                self.bridge.progress.emit(-1)
+                self.bridge.progress.emit(rid, -1)
         threading.Thread(target=work, daemon=True).start()
 
-    def _on_progress(self, i: int) -> None:
+    def _on_progress(self, rid: int, i: int) -> None:
+        if rid != self._run_id:         # 已经点过“停止”的旧执行，不再更新界面
+            return
         if i < 0:
             self._busy = False
             self._set_buttons()
@@ -324,13 +403,45 @@ class TrajPanel(QWidget):
                          f"（{self.plan.points[i].seg}）" + ("，轨迹执行完成" if done else ""))
 
     def _halt(self) -> None:
+        """停止：机械臂减速停下；界面马上恢复，可以重新规划（急停后也一样）。"""
         self._stop.set()
         self._anim.stop()
+        was_busy = self._busy
+        self._run_id += 1               # 后台线程之后发来的消息都不理
+        self._busy = False
+        self._set_buttons()
+        if self.scene:
+            self.scene.hide_ghost()
+        err = ""
         if devices.robot:
-            devices.robot.stop()
+            try:
+                devices.robot.stop()
+            except Exception as e:      # 急停后脚本端口可能被控制器断开，停止指令发不出去也不要卡住界面
+                err = f"（停止指令没发出去：{e}）"
+        if was_busy:
+            self.lbl.setText("已停止" + err + "。机械臂已不在原轨迹上，点“规划轨迹”从当前位置重新规划")
 
     def _set_buttons(self) -> None:
         has = self.plan is not None
         self.b_plan.setEnabled(not self._busy)
         for b in (self.b_preview, self.b_run, self.b_next):
             b.setEnabled(has and not self._busy)
+        i = self._selected()
+        ok = has and not self._busy and i >= 0 and not planning.planner().editable(self.plan, i)
+        for b in (self.b_move_pt, self.b_del_pt, *self.edit_xyz):
+            b.setEnabled(ok)
+
+
+def _why_stopped(r, stop) -> str:
+    """动作没完成的原因（给界面提示用）。"""
+    from robot.base import ROBOT_MODES, SAFETY_MODES
+    if stop.is_set():
+        return "被停止"
+    s = r.state()
+    if not s.connected:
+        return "机械臂断开连接"
+    if s.safety_mode not in (1, 2):
+        return f"安全状态“{SAFETY_MODES.get(s.safety_mode, s.safety_mode)}”"
+    if s.robot_mode != 7:
+        return f"机械臂状态“{ROBOT_MODES.get(s.robot_mode, s.robot_mode)}”"
+    return "机械臂停下了但动作没完成（急停、示教器停止或超时）"

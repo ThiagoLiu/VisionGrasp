@@ -98,3 +98,18 @@ def test_scene_grasps_on_part_not_floor(bin_frame):
     # 箱底深度 1.2 m，板上表面深度 1.194 m：抓取点应在板上，不在箱底
     assert all(g.position[2] < 1.197 for g in gs)
     assert all(g.normal[2] < -0.9 for g in gs)                     # 朝相机
+
+
+def test_snap_manual_grasp():
+    """手动放的抓取点：吸到模型表面上，法向取局部表面；不检查平面度（靠近凸台、边缘也照样保留）。"""
+    from vision.grasp import Grasp, snap_grasp
+    pts, nrm = sample(synth.plate_part(boss=0.012), 30000)     # 80×50×6 板，凸台在 x=+20 mm
+    top = 0.006                                                 # 板上表面高度
+    g = snap_grasp(pts, nrm, [-0.02, 0.0, top + 0.004], GraspParams(diameter=0.03))
+    assert g.manual
+    assert g.position[2] == pytest.approx(top, abs=0.0005)      # 离表面 4 mm 也会吸到表面上
+    assert g.position[0] == pytest.approx(-0.02, abs=0.001)     # 水平位置不变
+    assert g.normal[2] > 0.99
+    edge = snap_grasp(pts, nrm, [-0.035, 0.0, top], GraspParams(diameter=0.03))
+    assert edge.position[0] == pytest.approx(-0.035, abs=0.001) and edge.normal[2] > 0.99
+    assert Grasp.from_dict(edge.to_dict()).manual                # 保存再读回，手动标记还在

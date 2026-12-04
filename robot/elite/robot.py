@@ -150,15 +150,32 @@ class EliteRobot(RobotBase):
     def stop(self) -> None:
         self.script.send(build_program("vg_stop", ["stopj(2.0)"]))
 
-    def wait_done(self, timeout: float) -> bool:
-        """等到脚本执行到最后一行（寄存器等于本次序号）。期间发生保护停止、急停等立即返回 False。"""
+    def wait_done(self, timeout: float, cancel=None, stall: float = 3.0) -> bool:
+        """等到脚本执行到最后一行（寄存器等于本次序号）。
+
+        以下情况立即返回 False（不再傻等到超时）：
+        - 保护停止、急停等（安全状态不正常），或断电（机器人模式不是“就绪”）
+        - cancel 被置位（界面点了“停止”）
+        - 机械臂连续 stall 秒没动、动作却没完成：脚本已经被停掉（急停复位、stopj、示教器停止等）
+        """
         end = time.time() + timeout
+        still_since = ready_since = time.time()
         while time.time() < end:
+            if self._done_value == self._seq:
+                return True
             s = self.state()
             if not s.connected or s.safety_mode not in (1, 2):
                 return False
-            if self._done_value == self._seq:
-                return True
+            if s.robot_mode == 7:
+                ready_since = time.time()
+            elif time.time() - ready_since > 0.3:      # 刚上电时状态晚一两帧才更新，不能一看到就判断
+                return False
+            if cancel is not None and cancel.is_set():
+                return False
+            if s.moving:
+                still_since = time.time()
+            elif time.time() - still_since > stall:
+                return False
             time.sleep(0.01)
         return False
 

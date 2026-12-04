@@ -3,7 +3,11 @@
 还没有手眼标定，所以 ROI 定义在相机坐标系（米）：X 向右、Y 向下、Z 向前（深度）。
 标定完成后可以换算到机械臂基座坐标系，ROI 本身不用重新设置。
 
-设置方法（视觉页）：在 2D 图上框选料框内部 → 自动算出 X/Y 范围和深度范围 → 可以再手动微调数字。
+ROI 一直都有：没设置过时用 config 的 vision.roi_default（默认框），拍照前就能看到。
+设置方法（视觉页，和 Mech-Vision 的 3D ROI 一样）：
+- “调整 ROI”：3D 视图里出现可拖动的框，拖面上的小球改大小、拖中间移动，松手就保存
+- “2D 框选”：在 2D 图上框住料框内部，自动算出 X/Y 范围和深度范围
+- “ROI 数值…”：直接改数字
 保存在 config/local.yaml 的 vision.roi 里（现场参数，不进 git）。
 
 主要接口：
@@ -44,6 +48,9 @@ class Roi:
     def bounds(self) -> tuple:
         return (self.xmin, self.xmax, self.ymin, self.ymax, self.zmin, self.zmax)
 
+    def center(self) -> np.ndarray:
+        return np.array([(self.xmin + self.xmax) / 2, (self.ymin + self.ymax) / 2, (self.zmin + self.zmax) / 2])
+
     @staticmethod
     def from_pixels(points: np.ndarray, rect: tuple, z_margin: float = 0.03, min_height: float = 0.35) -> "Roi":
         """由有序点云 (H, W, 3) 上的像素框 (u0, v0, u1, v1) 生成 ROI。
@@ -65,8 +72,15 @@ class Roi:
 
 
 def load_roi() -> Roi | None:
-    d = (cfg.get("vision") or {}).get("roi")
+    """当前 ROI：设置过的，没设置过就用默认框（config 里也没有默认框时返回 None）。"""
+    v = cfg.get("vision") or {}
+    d = v.get("roi") or v.get("roi_default")
     return Roi(**d) if d else None
+
+
+def is_default() -> bool:
+    """现在用的是不是默认框（还没设置过）。"""
+    return not (cfg.get("vision") or {}).get("roi")
 
 
 def save_roi(roi: Roi | None) -> None:

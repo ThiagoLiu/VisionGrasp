@@ -34,7 +34,7 @@ class RobotState:
 # 机器人模式（与艾利特 RTSI robot_mode 的数值一致）
 ROBOT_MODES = {
     -1: "未连接", 0: "断开", 1: "确认安全", 2: "启动中", 3: "已断电",
-    4: "已上电", 5: "空闲", 6: "拖动", 7: "运行中", 8: "更新中", 9: "等待标定",
+    4: "已上电", 5: "空闲", 6: "拖动", 7: "就绪", 8: "更新中", 9: "等待标定",
 }
 
 # 安全模式（与艾利特 RTSI safety_mode 的数值一致）
@@ -91,8 +91,9 @@ class RobotBase(ABC):
         """立即减速停止当前运动。"""
 
     @abstractmethod
-    def wait_done(self, timeout: float) -> bool:
-        """等待当前下发的动作执行完成。完成返回 True，超时返回 False。"""
+    def wait_done(self, timeout: float, cancel=None) -> bool:
+        """等待当前下发的动作执行完成。完成返回 True；超时、急停 / 保护停止、或 cancel（threading.Event）
+        被置位时返回 False，不会一直卡住。"""
 
     # ---------- IO ----------
     @abstractmethod

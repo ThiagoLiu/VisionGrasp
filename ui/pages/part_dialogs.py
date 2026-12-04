@@ -1,4 +1,4 @@
-"""工件配方页用到的对话框：拍照建模、抓取点参数。"""
+"""工件库页用到的对话框：拍照建模、抓取点参数。"""
 from __future__ import annotations
 
 import numpy as np
@@ -10,7 +10,7 @@ from app.devices import devices
 from ui.widgets import busy
 from vision import parts, scenes
 from vision.camera.base import Frame
-from vision.roi import load_roi
+from vision.roi import is_default, load_roi
 
 
 class PhotoModelDialog(QDialog):
@@ -35,8 +35,12 @@ class PhotoModelDialog(QDialog):
         self.plane = _spin(0.5, 10, 2.0, " mm", "离平面多近算平面上的点；工件很薄时调小")
         self.cluster = _spin(1, 30, 4.0, " mm", "点和点相距多远以内算同一块；点稀时调大")
         roi = load_roi()
-        roi_text = ("已设置（只处理料框 ROI 内的点）" if roi else
-                    "<span style='color:#f5a524'>未设置：会用整幅点云，建议先到视觉页框选料框</span>")
+        if roi is None:
+            roi_text = "<span style='color:#f5a524'>没有 ROI：会用整幅点云</span>"
+        elif is_default():
+            roi_text = "<span style='color:#f5a524'>还是默认框：建议先到视觉页把 ROI 调到料框上</span>"
+        else:
+            roi_text = "已设置（只处理料框 ROI 内的点）"
         b_run = QPushButton("提取工件")
         b_run.setObjectName("primary")
         b_run.clicked.connect(self._run)

@@ -119,3 +119,21 @@ def test_auto_reconnect(monkeypatch):
         d.robot.disconnect()
         f.stop()
         alarms.reset()
+
+
+def test_stop_does_not_hang(robot):
+    """点“停止”或急停后脚本被停掉，完成标志永远不来：wait_done 不能一直等（以前会等到超时，界面卡在执行中）。"""
+    import threading
+    q = list(robot.state().q)
+    q[0] += 1.5                                     # 慢速大动作，保证还没走完
+    robot.move_joint(q, speed=0.1)
+    time.sleep(0.3)
+    cancel = threading.Event()
+    cancel.set()
+    t = time.time()
+    assert not robot.wait_done(60, cancel=cancel)   # 点了停止：马上返回
+    assert time.time() - t < 0.5
+    robot.stop()                                    # stopj：机械臂停下，完成标志不会来
+    t = time.time()
+    assert not robot.wait_done(60)                  # 停住不动超过 3 秒就返回
+    assert time.time() - t < 5

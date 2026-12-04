@@ -45,6 +45,7 @@ class Waypoint:
     seg: str                    # 所属的段，例如 "下降抓取"
     linear: bool = False        # True：从上一个点直线运动到这里（movel）
     action: str = ""            # 到达后执行："吸合" / "释放"
+    manual: bool = False        # 操作员手动调整过
 
 
 @dataclass
@@ -133,6 +134,63 @@ class Planner:
         plan.seconds = time.perf_counter() - t0
         plan.info.insert(0, f"规划完成：{len(plan.points)} 个路点，用时 {plan.seconds:.2f} s")
         return plan
+
+    # ================================================================== 手动调整路点
+    def editable(self, plan: Plan, i: int) -> str:
+        """第 i 个路点能不能手动调整：能返回空字符串，不能返回原因。
+
+        直线段（下降抓取、提起、下降放置、离开）的点由抓取 / 放置位姿决定；直线段的起点（预抓取点、
+        放置点上方）也不能动，否则直线下降就对不准了。其余关节运动的点（绕障、过渡）都可以调。
+        """
+        pts = plan.points
+        if pts[i].linear:
+            return "直线段的点由抓取 / 放置位姿决定，不能单独调整"
+        if i + 1 < len(pts) and pts[i + 1].linear:
+            return "这是直线下降的起点（预抓取点 / 放置点上方），调整它直线段就对不准了"
+        return ""
+
+    def _check_edge(self, qa, qb, what: str) -> None:
+        r = self.chk.check_path(qa, qb, step_deg=2.0)
+        if r is not None:
+            hits = "；".join(h.text() for h in r[1][:2])
+            raise PlanError(f"{what}会碰撞：{hits}")
+
+    def move_waypoint(self, plan: Plan, i: int, tip_xyz) -> np.ndarray:
+        """把第 i 个路点的电磁铁末端移到 tip_xyz（米，基座坐标系），姿态不变。
+
+        检查：能到达、这个姿态不碰撞、和前后两个路点之间的关节运动不碰撞。通过就改 plan 并返回新关节角，
+        否则抛 PlanError（plan 不变）。
+        """
+        why = self.editable(plan, i)
+        if why:
+            raise PlanError(why)
+        w = plan.points[i]
+        t = kin.fk(w.q) @ self.tool
+        t[:3, 3] = tip_xyz
+        q = kin.ik(t, w.q, tool=self.tool)
+        if q is None:
+            raise PlanError("这个位置机械臂够不到（或超出关节限位）")
+        hits = self.chk.check(q)
+        if hits:
+            raise PlanError("这个位置会碰撞：" + "；".join(h.text() for h in hits[:2]))
+        prev = plan.points[i - 1].q if i > 0 else plan.q_start
+        self._check_edge(prev, q, "从上一个路点过来")
+        if i + 1 < len(plan.points):
+            self._check_edge(q, plan.points[i + 1].q, "到下一个路点")
+        w.q, w.manual = q, True
+        return q
+
+    def delete_waypoint(self, plan: Plan, i: int) -> None:
+        """删掉第 i 个路点：前后两个路点直接连起来不碰撞才删，否则抛 PlanError。"""
+        why = self.editable(plan, i)
+        if why:
+            raise PlanError(why)
+        if plan.points[i].action:
+            raise PlanError("这个路点要执行吸合 / 释放，不能删")
+        prev = plan.points[i - 1].q if i > 0 else plan.q_start
+        if i + 1 < len(plan.points):
+            self._check_edge(prev, plan.points[i + 1].q, "删掉后前后两个路点直接连起来")
+        del plan.points[i]
 
     def place_pose(self) -> np.ndarray:
         """放置位姿（4x4）：放好时抓取坐标系的位姿。config 的 scene.place：xyz + rpy_deg（默认 Z 朝上）。"""

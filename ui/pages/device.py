@@ -1,16 +1,16 @@
-"""设备页：机械臂（连接、上电、回原点、电磁铁）和相机（连接、拍照、参数组）。
+"""设备页：机械臂（方式、IP、连接、上电、回原点、电磁铁）和相机（方式、IP、连接、拍照、参数组）。
 
-关节点动在主监控页右侧（拖动滑条）。
+方式和 IP 保存到 config/local.yaml，保存后重新连接该设备。关节点动在主界面右侧（拖动滑条）。
 """
 from __future__ import annotations
 
 import math
 import threading
 
-from PySide6.QtWidgets import (QComboBox, QGroupBox, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
-from app.config import cfg
+from app.config import cfg, save_local
 from app.devices import devices
 from core.alarms import alarms
 
@@ -21,14 +21,44 @@ class DevicePage(QWidget):
         lay = QHBoxLayout(self)
         lay.addWidget(self._robot_box(), 1)
         lay.addWidget(self._camera_box(), 1)
+        self._load()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._load()   # 模拟页可能改过配置，每次显示时重新读取
+
+    def _load(self) -> None:
+        for combo, value in ((self.robot_backend, cfg["robot"]["backend"]),
+                             (self.camera_backend, cfg["camera"]["backend"])):
+            combo.setCurrentIndex(max(combo.findData(value), 0))
+        self.robot_host.setText(cfg["robot"]["host"])
+        self.camera_ip.setText(cfg["camera"]["ip"])
+
+    def _save(self, name: str) -> None:
+        """保存一个设备的方式和 IP，然后重新连接它。"""
+        if name == "robot":
+            save_local({"robot": {"backend": self.robot_backend.currentData(),
+                                  "host": self.robot_host.text().strip()}})
+        else:
+            save_local({"camera": {"backend": self.camera_backend.currentData(),
+                                   "ip": self.camera_ip.text().strip()}})
+        devices.connect(name)
 
     # ================================================================== 机械臂
     def _robot_box(self) -> QGroupBox:
         box = QGroupBox("机械臂")
         v = QVBoxLayout(box)
         self.lbl_robot = QLabel()
+        self.robot_backend = QComboBox()
+        self.robot_backend.addItem("仿真机械臂", "sim")
+        self.robot_backend.addItem("艾利特真机", "elite")
+        self.robot_host = QLineEdit()
+        f = QFormLayout()
+        f.addRow("方式", self.robot_backend)
+        f.addRow("IP", self.robot_host)
+        v.addLayout(f)
         row = QHBoxLayout()
-        for text, slot in (("连接", lambda: devices.connect("robot")), ("上电松闸", self._power_on),
+        for text, slot in (("保存并连接", lambda: self._save("robot")), ("上电松闸", self._power_on),
                            ("解除保护停止", self._unlock), ("回原点", self._home), ("停止", self._stop)):
             b = QPushButton(text)
             b.clicked.connect(slot)
@@ -94,10 +124,17 @@ class DevicePage(QWidget):
         box = QGroupBox("相机")
         v = QVBoxLayout(box)
         self.lbl_camera = QLabel()
+        self.camera_backend = QComboBox()
+        self.camera_backend.addItem("回放 / 合成数据", "replay")
+        self.camera_backend.addItem("Mech-Eye 真相机", "mecheye")
+        self.camera_ip = QLineEdit()
+        f = QFormLayout()
+        f.addRow("方式", self.camera_backend)
+        f.addRow("IP", self.camera_ip)
         row = QHBoxLayout()
-        b_conn = QPushButton("连接")
-        b_conn.clicked.connect(lambda: devices.connect("camera"))
-        b_cap = QPushButton("拍照（结果显示在主监控页）")
+        b_conn = QPushButton("保存并连接")
+        b_conn.clicked.connect(lambda: self._save("camera"))
+        b_cap = QPushButton("拍照（结果显示在主界面）")
         b_cap.clicked.connect(self._capture)
         row.addWidget(b_conn)
         row.addWidget(b_cap)
@@ -112,6 +149,7 @@ class DevicePage(QWidget):
         grp.addWidget(self.groups, 1)
         grp.addWidget(b_load)
         grp.addWidget(b_sel)
+        v.addLayout(f)
         v.addWidget(self.lbl_camera)
         v.addLayout(row)
         v.addLayout(grp)
@@ -132,9 +170,5 @@ class DevicePage(QWidget):
 
     # ================================================================== 状态
     def refresh_status(self) -> None:
-        c = cfg["robot"]
-        self.lbl_robot.setText(f"方式: {'真机 ' + c['host'] if c['backend'] == 'elite' else '仿真'}    "
-                               f"状态: {devices.status['robot']}")
-        cc = cfg["camera"]
-        self.lbl_camera.setText(f"方式: {'Mech-Eye ' + cc['ip'] if cc['backend'] == 'mecheye' else '回放 / 合成数据'}"
-                                f"    状态: {devices.status['camera']}")
+        self.lbl_robot.setText(f"状态: {devices.status['robot']}")
+        self.lbl_camera.setText(f"状态: {devices.status['camera']}")
