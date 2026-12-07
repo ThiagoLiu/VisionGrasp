@@ -87,7 +87,7 @@ def main() -> int:
     models = {}
     for n in names:
         pts, nrm = read_ply(lib / n / "models" / "surface.ply")
-        models[n] = Model.from_points(n, n[-1], pts, nrm)
+        models[n] = Model.from_points(n[:-1], n[-1], pts, nrm)
     print(f"模型 {len(models)} 个，准备用时 {time.perf_counter() - t0:.1f} s")
 
     rows = []
@@ -114,12 +114,12 @@ def main() -> int:
             row["truth"] = "没找到"
         else:
             # 误差：已知工件的模型点按识别位姿变换后，和真实位置的平均距离；姿态角误差
-            same = hit.model.name == n
+            same = hit.model.name + hit.model.side == n
             pts = truth @ hit.pose[:3, :3].T + hit.pose[:3, 3] if same else None
             row.update({
                 "truth": "找到",
-                "side_ok": hit.model.side == side and hit.model.name[:-1] == kind,
-                "as": hit.model.name,
+                "side_ok": hit.model.side == side and hit.model.name == kind,
+                "as": hit.model.name + hit.model.side,
                 "pos_err_mm": round(float(np.linalg.norm(pts - truth, axis=1).mean() * 1000), 2) if same else None,
                 "rot_err_deg": round(rotation_error_deg(hit.pose[:3, :3]), 2) if same else None,
                 "fitness": round(hit.fitness, 3), "rmse_mm": round(hit.rmse * 1000, 2),

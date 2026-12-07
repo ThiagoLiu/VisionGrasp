@@ -5,7 +5,7 @@
 
 ROI 一直都有：没设置过时用 config 的 vision.roi_default（默认框），拍照前就能看到。
 设置方法（视觉页，和 Mech-Vision 的 3D ROI 一样）：
-- “调整 ROI”：3D 视图里出现可拖动的框，拖面上的小球改大小、拖中间移动，松手就保存
+- “调整 ROI”：3D 视图里出现可拖动的框，拖面上的小球改大小、拖中间移动，点“确定”保存
 - “2D 框选”：在 2D 图上框住料框内部，自动算出 X/Y 范围和深度范围
 - “ROI 数值…”：直接改数字
 保存在 config/local.yaml 的 vision.roi 里（现场参数，不进 git）。
@@ -78,10 +78,26 @@ def load_roi() -> Roi | None:
     return Roi(**d) if d else None
 
 
+def default_roi() -> Roi | None:
+    """config 里的默认框（vision.roi_default）。"""
+    d = (cfg.get("vision") or {}).get("roi_default")
+    return Roi(**d) if d else None
+
+
 def is_default() -> bool:
     """现在用的是不是默认框（还没设置过）。"""
     return not (cfg.get("vision") or {}).get("roi")
 
 
+_listeners = []
+
+
+def on_change(func) -> None:
+    """登记 ROI 保存后要调用的函数（主界面用它重新显示点云和 ROI 框）。"""
+    _listeners.append(func)
+
+
 def save_roi(roi: Roi | None) -> None:
     save_local({"vision": {"roi": {k: round(v, 4) for k, v in asdict(roi).items()} if roi else None}})
+    for f in _listeners:
+        f()

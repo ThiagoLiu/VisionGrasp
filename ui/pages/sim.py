@@ -4,7 +4,8 @@
 1. 拍照：连着真相机时点“拍照”，照片和点云存进左边选中的场景；
    没有相机时导入现场拍的文件（.npz / .ply / .pcd + .png）
 2. 设置 ROI：一直有一个 ROI 框（没设置过时是默认框），拍照前就有。点“调整 ROI”，在 3D 里拖框的面改大小、
-   拖中间移动（和 Mech-Vision 一样），松手就保存；也可以“2D 框选”或“ROI 数值…”
+   拖中间移动（和 Mech-Vision 一样）；也可以“2D 框选”“ROI 数值…”。调好后点右下角“确定”才保存，
+   主界面的点云和 ROI 框跟着更新；“取消”不保存
 3. 抓取点预览：在 ROI 里直接找电磁铁能吸的位置（不用模型，分不出正反面，用来检查参数和数据）
 4. 识别测试：“识别方式”下拉框选 自研 / Mech-Vision，点“识别测试”识别一次，3D 里显示每个工件的位姿和正反面
 5. 没有硬件时点“用此场景进入模拟环境”：仿真机械臂 + 回放这个场景
@@ -26,7 +27,7 @@ from ui.widgets import ImageView, busy, project_points
 from vision import scenes
 from vision.camera.base import Frame
 from vision.matching.base import BACKENDS, current_backend
-from vision.roi import Roi, is_default, load_roi, save_roi
+from vision.roi import Roi, default_roi, is_default, load_roi, save_roi
 
 FILE_FILTER = "现场数据 (*.npz *.ply *.pcd *.png *.jpg *.jpeg *.bmp);;所有文件 (*)"
 DEFAULT_REPLAY = "data/frames"
@@ -156,16 +157,16 @@ class SimPage(QWidget):
         # ---- 右边：工具栏 + 2D 图 + 3D 点云
         self.b_cap = QPushButton("拍照")
         self.b_cap.setObjectName("primary")
+        self.roi_edit: Roi | None = None   # 正在调整、还没“确定”的 ROI
         self.b_roi3d = QPushButton("调整 ROI")
-        self.b_roi3d.setCheckable(True)
-        self.b_roi3d.setToolTip("在 3D 视图里拖框：拖面上的小球改大小，拖中间移动，松手就保存")
+        self.b_roi3d.setToolTip("在 3D 视图里拖框：拖面上的小球改大小，拖中间移动；调好后点右下角“确定”")
         self.b_roi = QPushButton("2D 框选")
         self.b_roi.setCheckable(True)
         self.b_roi.setToolTip("在 2D 图上拖框框住料框内部，自动算出 ROI")
         b_roi_num, b_roi_clr = QPushButton("ROI 数值…"), QPushButton("恢复默认 ROI")
         b_grasp = QPushButton("抓取点预览")
         self.b_cap.clicked.connect(self._capture)
-        self.b_roi3d.toggled.connect(self._roi_edit3d)
+        self.b_roi3d.clicked.connect(lambda: self._start_edit(load_roi()))
         self.b_roi.toggled.connect(self._roi_mode)
         b_roi_num.clicked.connect(self._roi_numbers)
         b_roi_clr.clicked.connect(self._roi_clear)
@@ -200,10 +201,24 @@ class SimPage(QWidget):
         self.split.setSizes([380, 520])
         self.lbl_info = QLabel()
         self.lbl_info.setWordWrap(True)
+        # 调整 ROI 时右下角出现“确定”“取消”
+        self.b_roi_ok = QPushButton("确定")
+        self.b_roi_ok.setObjectName("primary")
+        self.b_roi_ok.setToolTip("保存 ROI，主界面的点云和 ROI 框跟着更新")
+        self.b_roi_cancel = QPushButton("取消")
+        self.b_roi_ok.clicked.connect(self._roi_ok)
+        self.b_roi_cancel.clicked.connect(self._roi_cancel)
+        for b in (self.b_roi_ok, self.b_roi_cancel):
+            b.setMinimumWidth(100)
+            b.setVisible(False)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.lbl_info, 1)
+        bottom.addWidget(self.b_roi_ok)
+        bottom.addWidget(self.b_roi_cancel)
         right = QVBoxLayout()
         right.addLayout(tools)
         right.addWidget(self.split, 1)
-        right.addWidget(self.lbl_info)
+        right.addLayout(bottom)
 
         lay = QHBoxLayout(self)
         lay.addWidget(left)
@@ -224,7 +239,10 @@ class SimPage(QWidget):
     def _show_frame(self, f: Frame | None, title: str = "") -> None:
         """显示一帧：2D 图（ROI 外压暗）、3D 点云、ROI 线框。"""
         self.frame, self.title = f, title
-        roi = load_roi()
+        roi = self._roi()
+        has_img = is_organized(f) and f.color is not None and f.color.shape[:2] == f.points.shape[:2]
+        self.img.setVisible(has_img)        # 没有 2D 图就不占地方
+        self.b_roi.setEnabled(has_img)
         if f is None:
             self.img.set_image(None)
             self.lbl_info.setText(self._roi_text(None))
@@ -232,14 +250,12 @@ class SimPage(QWidget):
                 self.view.clear_overlays()
                 self.view.show_points(np.zeros((0, 3)))
                 if roi:                     # 还没有照片也显示 ROI 框
-                    if not self.b_roi3d.isChecked():
+                    if self.roi_edit is None:
                         self.view.show_box(roi.bounds())
                     self.view.camera_position = [(0, 0, 0), tuple(roi.center()), (0, -1, 0)]
                     self.view.reset_camera()
             return
-        mask = roi.mask(f.points) if (roi and is_organized(f)) else None
-        self.img.empty_text = "这一帧没有 2D 图像（无序点云）"
-        self.img.set_image(f.color if is_organized(f) else None, mask)
+        self.img.set_image(f.color if has_img else None, roi.mask(f.points) if (roi and has_img) else None)
         valid = f.valid_points()
         z = valid[:, 2] if len(valid) else np.array([np.nan])
         self.lbl_info.setText(
@@ -247,20 +263,24 @@ class SimPage(QWidget):
             f"有效点 {len(valid)}    深度 {np.nanmin(z):.3f} ~ {np.nanmax(z):.3f} m\n{self._roi_text(valid)}")
         if self.view is not None:
             colors = None
-            if is_organized(f) and f.color is not None and f.color.shape[:2] == f.points.shape[:2]:
+            if has_img:
                 colors = f.color.reshape(-1, 3)
             self.view.clear_overlays()
             self.view.show_points(f.points.reshape(-1, 3), colors, camera_view=True)
-            if roi and not self.b_roi3d.isChecked():     # 正在拖框时框由拖动控件画
+            if roi and self.roi_edit is None:     # 正在调整时框由拖动控件画
                 self.view.show_box(roi.bounds())
 
+    def _roi(self) -> Roi | None:
+        """现在显示的 ROI：正在调整的，否则是已保存的。"""
+        return self.roi_edit or load_roi()
+
     def _roi_text(self, valid) -> str:
-        roi = load_roi()
+        roi = self._roi()
         if roi is None:
             return "没有 ROI"
         b = np.array(roi.bounds()) * 1000
         s = (f"ROI（相机坐标系 mm）X {b[0]:.0f}~{b[1]:.0f}  Y {b[2]:.0f}~{b[3]:.0f}  深度 {b[4]:.0f}~{b[5]:.0f}"
-             + ("（默认框，点“调整 ROI”拖到料框上）" if is_default() else ""))
+             + ("（默认框，点“调整 ROI”拖到料框上）" if self.roi_edit is None and is_default() else ""))
         if valid is not None:
             n = int(roi.mask(valid).sum())
             s += f"    框内点数 {n}" + ("：框里没有点，ROI 不在料框上，请调整" if n == 0 else "")
@@ -292,48 +312,68 @@ class SimPage(QWidget):
             self.frame_list.setCurrentRow(self.frames.index(path))
 
     # ------------------------------------------------------------------ ROI
-    def _roi_edit3d(self, on: bool) -> None:
-        """3D 里拖框调整 ROI（像 Mech-Vision）。"""
-        if self.view is None:
+    def _start_edit(self, roi: Roi | None) -> None:
+        """进入（或继续）调整 ROI：3D 里出现可拖动的框，右下角出现“确定”“取消”。确定之前不保存。"""
+        if roi is None or self.view is None:
             return
-        if on:
-            self.b_roi.setChecked(False)
-            self.view.edit_box(load_roi().bounds(), self._roi_dragged)
-            self._show_frame(self.frame, self.title)      # 去掉静态线框，只留可拖动的框
-            self.lbl_info.setText("拖框的面上的小球改大小，拖框中间移动，松开鼠标就保存。调好后再点一下“调整 ROI”结束\n"
-                                  + self._roi_text(self.frame.valid_points() if self.frame else None))
-        else:
-            self.view.stop_edit_box()
-            self._show_frame(self.frame, self.title)
+        self.b_roi.setChecked(False)
+        self.roi_edit = roi
+        self.view.edit_box(roi.bounds(), self._roi_dragged)
+        for b in (self.b_roi_ok, self.b_roi_cancel):
+            b.setVisible(True)
+        self.b_roi3d.setEnabled(False)
+        self._show_frame(self.frame, self.title)          # 去掉静态线框，只留可拖动的框
+        self._edit_hint()
+
+    def _edit_hint(self, head: str = "") -> None:
+        f = self.frame
+        self.lbl_info.setText((head or "拖框的面上的小球改大小，拖框中间移动；调好后点右边“确定”保存，“取消”不保存") + "\n"
+                              + self._roi_text(f.valid_points() if f else None))
 
     def _roi_dragged(self, bounds) -> None:
         x0, x1, y0, y1, z0, z1 = bounds
-        save_roi(Roi(x0, x1, y0, y1, max(z0, 0.05), z1))
+        self.roi_edit = Roi(x0, x1, y0, y1, max(z0, 0.05), z1)
         f = self.frame
-        if f is not None and is_organized(f):           # 2D 图上框外压暗，跟着更新
-            self.img.set_image(f.color, load_roi().mask(f.points))
-        self.lbl_info.setText("ROI 已保存。" + self._roi_text(f.valid_points() if f else None))
+        if f is not None and self.img.isVisible():       # 2D 图上框外压暗，跟着更新
+            self.img.set_image(f.color, self.roi_edit.mask(f.points))
+        self._edit_hint("还没保存：调好后点右边“确定”")
+
+    def _roi_ok(self) -> None:
+        roi = self.roi_edit
+        self._end_edit()
+        if roi is not None:
+            save_roi(roi)                   # 主界面登记了 ROI 变化，会跟着重新显示
+            self._show_frame(self.frame, self.title)
+            self.lbl_info.setText("ROI 已保存，主界面已更新。" + self._roi_text(
+                self.frame.valid_points() if self.frame else None))
+
+    def _roi_cancel(self) -> None:
+        self._end_edit()
+        self._show_frame(self.frame, self.title)
+        self.lbl_info.setText("已取消，ROI 没有改。" + self._roi_text(
+            self.frame.valid_points() if self.frame else None))
+
+    def _end_edit(self) -> None:
+        self.roi_edit = None
+        if self.view is not None:
+            self.view.stop_edit_box()
+        for b in (self.b_roi_ok, self.b_roi_cancel):
+            b.setVisible(False)
+        self.b_roi3d.setEnabled(True)
 
     def _roi_mode(self, on: bool) -> None:
-        if on and not is_organized(self.frame):
-            QMessageBox.information(self, "2D 框选", "需要一帧带 2D 图的有序点云。无序点云请用“调整 ROI”在 3D 里拖框")
-            self.b_roi.setChecked(False)
-            return
         self.img.select_mode = on
         self.img.setCursor(Qt.CrossCursor if on else Qt.ArrowCursor)
         if on:
-            self.b_roi3d.setChecked(False)
             self.lbl_info.setText("在 2D 图上拖框，框住料框内部（不要框到箱沿外面）")
 
     def _roi_drawn(self, u0, v0, u1, v1) -> None:
         self.b_roi.setChecked(False)
         roi = busy(self, Roi.from_pixels, self.frame.points, (u0, v0, u1, v1))
-        if roi:
-            save_roi(roi)
-            self._show_frame(self.frame, self.title)
+        self._start_edit(roi)               # 算出来的框再在 3D 里看一眼、微调，确定后保存
 
     def _roi_numbers(self) -> None:
-        roi = load_roi()
+        roi = self._roi()
         if roi is None:
             if self.frame is None:
                 QMessageBox.information(self, "ROI", "请先选中一帧数据")
@@ -343,18 +383,10 @@ class SimPage(QWidget):
             roi = Roi(lo[0], hi[0], lo[1], hi[1], lo[2], hi[2])
         dlg = RoiDialog(self, roi)
         if dlg.exec() == QDialog.Accepted:
-            save_roi(dlg.roi())
-            self._refresh_roi()
+            self._start_edit(dlg.roi())
 
     def _roi_clear(self) -> None:
-        if not is_default() and QMessageBox.question(self, "ROI", "把 ROI 恢复成默认框？") == QMessageBox.Yes:
-            save_roi(None)
-            self._refresh_roi()
-
-    def _refresh_roi(self) -> None:
-        if self.b_roi3d.isChecked() and self.view is not None:     # 正在拖框：拖动控件也跟着换位置
-            self.view.edit_box(load_roi().bounds(), self._roi_dragged)
-        self._show_frame(self.frame, self.title)
+        self._start_edit(default_roi())
 
     # ------------------------------------------------------------------ 抓取点预览
     def _grasp_preview(self) -> None:
@@ -421,15 +453,21 @@ class SimPage(QWidget):
                 self.view.clear_overlays()
                 self.view.show_points(np.zeros((0, 3)))
             colors = ["#3ddc97" if r.side == "正" else "#e5484d" if r.side == "反" else "#f5a524" for r in res]
-            # 3D 文字不支持中文：只标序号，正反面用小球颜色区分
-            self.view.show_poses([r.pose for r in res], [str(i + 1) for i in range(len(res))], colors=colors)
+            nums = [str(i + 1) for i in range(len(res))]
+            # 3D 文字不支持中文：只标序号，正反面用颜色区分
+            if all("points" in r.extra for r in res):      # 自研：直接把模型点叠在点云上
+                self.view.show_matches([r.extra["points"] for r in res], colors, nums)
+            else:
+                self.view.show_poses([r.pose for r in res], nums, colors=colors)
             self.view.reset_camera()
         frame_text = "机械臂基座坐标系" if res[0].frame == "base" else "相机坐标系"
-        lines = [f"{i + 1}. {s}  ({r.pose[0, 3] * 1000:.1f}, {r.pose[1, 3] * 1000:.1f}, {r.pose[2, 3] * 1000:.1f}) mm"
-                 for i, (r, s) in enumerate(zip(res, sides))][:8]
+        # 自研给的是工件中心，Mech-Vision 给的是位姿原点
+        xyz = [np.asarray(r.extra.get("center", r.pose[:3, 3])) * 1000 for r in res]
+        lines = [f"{i + 1}. {r.extra.get('name', '')}{s} {r.score:.2f}  ({c[0]:.1f}, {c[1]:.1f}, {c[2]:.1f}) mm"
+                 for i, (r, s, c) in enumerate(zip(res, sides, xyz))][:8]
         more = f" …共 {len(res)} 个" if len(res) > 8 else ""
         self.lbl_info.setText(f"{m.name} 识别到 {len(res)} 个工件（正 {sides.count('正')}、反 {sides.count('反')}），"
-                              f"耗时 {dt:.1f} 秒，位姿在{frame_text}（3D 里绿球 = 正、红球 = 反）：\n"
+                              f"耗时 {dt:.1f} 秒，位姿在{frame_text}（3D 里绿 = 正、红 = 反）：\n"
                               + "    ".join(lines) + more)
 
     # ------------------------------------------------------------------ 场景

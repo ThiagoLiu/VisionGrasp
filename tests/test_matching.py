@@ -75,7 +75,61 @@ def test_cannot_connect():
 def test_create_backends():
     assert base.create("mechvision").needs_frame is False
     own = base.create("own")
-    with pytest.raises(MatchError, match="开发中"):
+    with pytest.raises(MatchError, match="要先拍照"):
         own.match()
     with pytest.raises(MatchError):
         base.create("xxx")
+
+
+# ---------------------------------------------------------------- 自研识别（合成场景，不需要真实数据）
+def _plate(mirror: bool = False) -> np.ndarray:
+    """一块 L 形钣金（单位米，1 mm 一个点）：长 160、宽 60，一端多出一个 40×30 的耳朵，开两个孔。
+    mirror=True 是它的反面（左右镜像），耳朵和孔换到另一边，整体轮廓几乎一样。"""
+    x, y = np.meshgrid(np.arange(0, 0.160, 0.001), np.arange(0, 0.090, 0.001))
+    p = np.c_[x.ravel(), y.ravel()]
+    body = p[:, 1] < 0.060
+    ear = (p[:, 1] >= 0.060) & (p[:, 0] < 0.040)
+    hole1 = np.linalg.norm(p - [0.120, 0.030], axis=1) < 0.008
+    hole2 = np.linalg.norm(p - [0.020, 0.075], axis=1) < 0.006
+    p = p[(body | ear) & ~hole1 & ~hole2]
+    if mirror:
+        p[:, 0] = 0.160 - p[:, 0]
+    # 中间压一道 8 mm 高的圆弧筋，让工件有 3D 形状
+    z = 0.008 * np.exp(-((p[:, 1] - 0.030) / 0.008) ** 2)
+    return np.c_[p, z]
+
+
+def _scene(parts_poses) -> np.ndarray:
+    """相机在原点朝 +Z 看，箱底在 Z = 1.4 m；工件放在箱底上（工件 Z 朝相机 = 相机 -Z）。"""
+    fx, fy = np.meshgrid(np.arange(-0.30, 0.30, 0.0015), np.arange(-0.25, 0.25, 0.0015))
+    floor = np.c_[fx.ravel(), fy.ravel(), np.full(fx.size, 1.4)]
+    pts = [floor]
+    for pts_model, (x, y, yaw) in parts_poses:
+        c, s = np.cos(yaw), np.sin(yaw)
+        R = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ np.diag([1.0, -1.0, -1.0])   # 翻过来，面朝相机
+        q = pts_model @ R.T + [x, y, 1.4 - 0.005]      # 板厚 5 mm
+        keep = ~((floor[:, 0] > q[:, 0].min()) & (floor[:, 0] < q[:, 0].max())
+                 & (floor[:, 1] > q[:, 1].min()) & (floor[:, 1] < q[:, 1].max()))
+        pts[0] = pts[0][keep]          # 工件下面的箱底拍不到
+        floor = pts[0]
+        pts.append(q)
+    return np.vstack(pts)
+
+
+def test_own_matching_finds_parts_and_sides():
+    from vision.matching import geometric as geo
+    from vision.matching.own import split_name
+    assert split_name("A正") == ("A", "正") and split_name("支架") == ("支架", "")
+    front, back = _plate(), _plate(mirror=True)
+    models = [geo.Model.from_points("L", "正", front), geo.Model.from_points("L", "反", back)]
+    scene = _scene([(front, (-0.15, -0.10, 0.3)), (back, (0.08, -0.08, 1.2)), (front, (-0.05, 0.10, 2.5))])
+    dets = geo.match_scene(scene, models, max_height=0.06)
+    assert len(dets) == 3
+    found = sorted((round(float(d.center[0]), 1), d.model.side) for d in dets)
+    assert [s for _, s in found] == ["正", "正", "反"] or [s for _, s in found] == ["正", "反", "正"]
+    for d in dets:
+        assert d.score > 0.8
+        other = [v for k, v in d.tried.items() if not k.endswith(d.model.side)]
+        assert d.score - max(other) > 0.1          # 正反面分得开
+    # 去重：同一个结果放两遍只留一个
+    assert len(geo.dedupe(dets + dets)) == 3

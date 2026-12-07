@@ -15,8 +15,9 @@ camera:
   backend: replay            # replay（回放 / 合成数据）/ mecheye（真相机）
   ip: 192.168.1.100
   replay_folder: data/frames # 回放数据文件夹
-  # 未标定时，点云在 3D 视图里的示意摆放：相机位置 [x, y, z]（米），镜头朝下。标定后用标定结果代替
-  default_mount_xyz: [0.9, 0.0, 2.2]
+  # 未标定时，点云在 3D 视图里的示意摆放：相机位置 [x, y, z]（米，基座坐标系），镜头朝下。标定后用标定结果代替。
+  # 现在放在料框中心正上方、离框底约 1.5 m（现场拍的料框深度约 1.5 m）
+  default_mount_xyz: [-0.40, -0.55, 1.25]
 
 plc:
   enabled: false
@@ -38,6 +39,9 @@ grasp:                       # 自动生成抓取点（电磁铁）
 
 matcher:
   backend: own               # 识别方式：own（自研）/ mechvision（Mech-Vision）。在视觉页的下拉框里切换
+  own:                       # 自研识别（vision/matching/geometric.py）
+    max_height: 0.06         # 只看箱底以上这么高（米）以内的点，去掉箱壁、箱沿；工件叠得更高时调大
+    min_fitness: 0.6         # 模型点贴合场景的比例低于这个数不算找到
   mechvision:                # Mech-Vision 标准接口（Mech-Vision 里：机器人通讯配置 → 标准接口 → TCP 服务端、ASCII）
     host: 127.0.0.1          # Mech-Vision 所在电脑，本机就是 127.0.0.1
     port: 50000

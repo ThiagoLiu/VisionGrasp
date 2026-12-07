@@ -1,4 +1,4 @@
-"""设备页：机械臂（方式、IP、连接、上电、回原点、电磁铁）和相机（方式、IP、连接、拍照、参数组）。
+"""设备页：机械臂（方式、IP、连接、上电、回原点、电磁铁）和相机（方式、IP、连接、参数组）。拍照在主界面。
 
 方式和 IP 保存到 config/local.yaml，保存后重新连接该设备。关节点动在主界面右侧（拖动滑条）。
 """
@@ -134,10 +134,8 @@ class DevicePage(QWidget):
         row = QHBoxLayout()
         b_conn = QPushButton("保存并连接")
         b_conn.clicked.connect(lambda: self._save("camera"))
-        b_cap = QPushButton("拍照（结果显示在主界面）")
-        b_cap.clicked.connect(self._capture)
         row.addWidget(b_conn)
-        row.addWidget(b_cap)
+        row.addWidget(QLabel("拍照在主界面下方"))
         grp = QHBoxLayout()
         self.groups = QComboBox()
         self.groups.setProperty("i18n_skip", True)      # 相机参数组名，不翻译
@@ -155,9 +153,6 @@ class DevicePage(QWidget):
         v.addLayout(grp)
         v.addStretch(1)
         return box
-
-    def _capture(self):
-        self.window().pages[0][1].capture()
 
     def _load_groups(self):
         if devices.camera and devices.status["camera"] == "已连接":

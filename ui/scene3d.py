@@ -52,6 +52,20 @@ def _fallback_link(i: int) -> pv.PolyData:
     return pv.merge(parts)
 
 
+def add_matches(plotter, clouds, colors, texts=()) -> list:
+    """画识别出的工件：每个工件的模型点一种颜色（正绿、反红），中心标序号。返回 actor 列表。"""
+    actors = []
+    for pts, c in zip(clouds, colors):
+        actors.append(plotter.add_mesh(pv.PolyData(np.asarray(pts, np.float32)), color=c, point_size=3,
+                                       pickable=False))
+    if texts and len(clouds):
+        centers = np.array([np.asarray(p).mean(axis=0) for p in clouds])
+        actors.append(plotter.add_point_labels(centers, list(texts), font_size=14, text_color="white",
+                                               shape_opacity=0.4, always_visible=True, show_points=False))
+    plotter.render()
+    return actors
+
+
 def load_link_meshes() -> tuple[list[pv.PolyData], bool]:
     """读取 7 个连杆网格（0 = 基座，1~6 = 关节 1~6 带动的部分）。返回 (网格列表, 是否官方模型)。"""
     files = [ROBOT_DIR / f"link{i}.stl" for i in range(7)]
@@ -80,7 +94,7 @@ class Scene3D(QtInteractor):
             self.add_mesh(pv.Box(bounds=ob["bounds"]), color="#d9a441", opacity=0.3, show_edges=True)
         self._add_bin_and_place()
         self._path_actors = []
-        self._cloud_actor = None
+        self._cloud_actors = []
         self._q = None
         self.set_joints([0, -np.pi / 2, np.pi / 2, -np.pi / 2, -np.pi / 2, 0])
         self.reset_view()
@@ -263,20 +277,38 @@ class Scene3D(QtInteractor):
 
     # ------------------------------------------------------------------ 点云
     def set_point_cloud(self, points: np.ndarray, camera_to_base: np.ndarray | None = None,
-                        max_points: int = 200_000) -> None:
-        """显示点云 (N,3)（单位米）。传入手眼标定结果 camera_to_base 时转换到机械臂基座坐标系。"""
+                        max_points: int = 200_000, roi=None) -> None:
+        """显示点云 (N,3)（单位米，相机坐标系）。camera_to_base 给出时转换到机械臂基座坐标系。
+
+        roi（vision.roi.Roi，相机坐标系）给出时：框内的点按高度着色，框外的点画成暗灰色，再画出 ROI 线框。
+        """
+        for a in self._cloud_actors:
+            self.remove_actor(a)
+        self._cloud_actors = []
         pts = points[np.isfinite(points).all(axis=1)]
         if len(pts) > max_points:  # 抽稀，保证界面流畅
             pts = pts[:: len(pts) // max_points + 1]
-        if camera_to_base is not None:
-            pts = pts @ camera_to_base[:3, :3].T + camera_to_base[:3, 3]
-        cloud = pv.PolyData(pts.astype(np.float32))
-        cloud["z"] = pts[:, 2]
-        if self._cloud_actor is not None:
-            self.remove_actor(self._cloud_actor)
-        self._cloud_actor = self.add_mesh(cloud, scalars="z", cmap="viridis", point_size=2,
-                                          render_points_as_spheres=False, show_scalar_bar=False)
+        inside = roi.mask(pts) if roi is not None else np.ones(len(pts), bool)
+        T = camera_to_base if camera_to_base is not None else np.eye(4)
+        pts = pts @ T[:3, :3].T + T[:3, 3]
+        if (~inside).any():
+            self._cloud_actors.append(self.add_mesh(pv.PolyData(pts[~inside].astype(np.float32)), color="#59606b",
+                                                    point_size=1, opacity=0.5))
+        if inside.any():
+            cloud = pv.PolyData(pts[inside].astype(np.float32))
+            cloud["z"] = pts[inside, 2]
+            self._cloud_actors.append(self.add_mesh(cloud, scalars="z", cmap="viridis", point_size=2,
+                                                    render_points_as_spheres=False, show_scalar_bar=False))
+        if roi is not None:
+            box = pv.Box(bounds=roi.bounds()).transform(T, inplace=False)
+            self._cloud_actors.append(self.add_mesh(box, color="#f5a524", style="wireframe", line_width=2))
         self.render()
+
+    def show_matches(self, clouds, colors, texts=(), camera_to_base: np.ndarray | None = None) -> None:
+        """在点云上叠加识别出的工件（模型点，相机坐标系，按 camera_to_base 换算）。下次拍照时一起清掉。"""
+        T = camera_to_base if camera_to_base is not None else np.eye(4)
+        clouds = [np.asarray(p) @ T[:3, :3].T + T[:3, 3] for p in clouds]
+        self._cloud_actors += add_matches(self, clouds, colors, texts)
 
     def add_box(self, center, size, color="#4a90d9", opacity=0.25):
         """画一个长方体（料箱、中转台等），返回 actor。"""
@@ -351,6 +383,10 @@ class CloudView(QtInteractor):
 
     def stop_pick(self) -> None:
         self.disable_picking()
+
+    def show_matches(self, clouds, colors, texts=()) -> None:
+        """叠加识别出的工件（模型点）。"""
+        self._overlays += add_matches(self, clouds, colors, texts)
 
     def show_poses(self, poses, texts=(), size: float = 0.06, colors=()) -> None:
         """显示识别出的工件位姿：每个位姿画三根坐标轴（X 红、Y 绿、Z 蓝）、一个小球和文字标签。"""

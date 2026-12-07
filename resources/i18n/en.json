@@ -1,6 +1,5 @@
 {
   "_说明": "界面英文表：键是界面上的中文（整句或词组），值是英文。整句查不到时按词组替换（长的优先）。新增中文时在这里补一行即可，不用改代码。见 ui/i18n.py。",
-
   "：": ": ",
   "，": ", ",
   "。": ". ",
@@ -15,7 +14,6 @@
   "……": "...",
   "…": "...",
   "　": "  ",
-
   "VisionGrasp 无序抓取-管梁螺母点焊项目": "VisionGrasp Bin Picking - Tube Beam Nut Spot Welding Project",
   "主界面": "Home",
   "设备": "Devices",
@@ -30,7 +28,6 @@
   "当前报警 ": "Active alarms: ",
   " 条": "",
   "无报警": "No alarms",
-
   "未知": "Unknown",
   "未连接": "Disconnected",
   "连接中": "Connecting",
@@ -61,7 +58,6 @@
   "故障": "Fault",
   "确认安全": "Confirm safe",
   "等待标定": "Awaiting calibration",
-
   "2D 图像\n（拍照后显示）": "2D image\n(shown after capture)",
   "3D 视图加载中……": "Loading 3D view...",
   "3D 预览加载中……": "Loading 3D preview...",
@@ -92,7 +88,6 @@
   "放置异常": "Place error",
   "手动操作": "Jog",
   "轨迹规划": "Trajectory",
-
   "机械臂手动操作": "Robot jog",
   "速度": "Speed",
   "步长": "Step",
@@ -133,7 +128,6 @@
   "（偏差大：示教器工具坐标是否为 0？）": " (large error: is the tool frame on the teach pendant set to 0?)",
   "我们按关节角算出的法兰位置，和控制器报的 TCP 位置之差。\n示教器上工具坐标设为 0 时应小于 1 mm；差得多说明 3D 显示和抓取计算会偏。": "Difference between the flange position we compute from the joint angles and the TCP reported by the controller.\nWith the tool frame set to 0 on the teach pendant it should be under 1 mm; a large error means the 3D view and grasp calculations are off.",
   "拖动滑条后松开鼠标、点 − / +、点“运动到目标”都会让机械臂真实运动。急停请按示教器或控制柜上的急停按钮。": "Releasing a slider, clicking − / + or \"Move to target\" moves the real robot. For an emergency stop use the E-stop on the teach pendant or controller.",
-
   "底座": "Base",
   "转座": "Shoulder",
   "大臂": "Upper arm",
@@ -150,7 +144,6 @@
   "放置台": "Place table",
   "障碍物": "Obstacle",
   "另一台机械臂": "Other robot",
-
   "抓取位姿 6D（基座坐标系）": "Grasp pose 6D (base frame)",
   "原点 = 工件表面上的抓取点；Z 轴 = 表面法向（朝外），电磁铁沿 −Z 吸上去；\nX、Y 轴随工件转动，决定放置时工件的朝向。Rx Ry Rz 是 RPY 角，和示教器、Mech-Vision 一样": "Origin = grasp point on the part surface; Z axis = surface normal (outward), the magnet approaches along −Z;\nX and Y turn with the part and set its orientation when placed. Rx Ry Rz are RPY angles, same as the teach pendant and Mech-Vision",
   "随机抓取位姿": "Random grasp pose",
@@ -186,7 +179,6 @@
   "已走到第 ": "Reached waypoint ",
   "第 ": "No. ",
   "，轨迹执行完成": ", trajectory finished",
-
   "去料框上方": "Above bin",
   "进料框": "Enter bin",
   "下降抓取": "Pick down",
@@ -211,7 +203,6 @@
   "放置时 J6 超出限位，换一个抓取点": "J6 exceeds its limit at the place pose; choose another grasp",
   "放置点直线下降的过程中会碰撞，检查放置位的位置": "The straight descent to the place point collides; check the place position",
   "到不了或会碰撞，检查料框 / 放置位的位置": "unreachable or colliding; check the bin / place position",
-
   "设备与运行": "Devices and run mode",
   "机械臂": "Robot",
   "机械臂 IP": "Robot IP",
@@ -226,7 +217,6 @@
   "PLC 下发": "PLC",
   "保存并重新连接": "Save and reconnect",
   "已保存到 config/local.yaml，正在重新连接设备": "Saved to config/local.yaml, reconnecting devices",
-
   "方式: ": "Mode: ",
   "    状态: ": "    Status: ",
   "仿真": "Simulation",
@@ -240,7 +230,6 @@
   "末端": "Tool",
   "回原点": "Go home",
   "机械臂将以慢速回到原点，请确认周围安全。": "The robot will return home slowly. Make sure the area is clear.",
-
   "模拟环境": "Simulation",
   "真机环境": "Real hardware",
   "模拟环境（仿真机械臂 + 回放相机）": "Simulation (simulated robot + replay camera)",
@@ -343,7 +332,6 @@
   " 个": "",
   "正": "front",
   "反": "back",
-
   "工件库（STL / OBJ / PLY / PCD）": "Part library (STL / OBJ / PLY / PCD)",
   "编号": "ID",
   "名称": "Name",
@@ -383,7 +371,6 @@
   " 个（红色为最优）": " (red = best)",
   "）  来源 ": ")  source ",
   "3D 预览": "3D preview",
-
   "拍照建模": "Model from capture",
   "把一个工件平放在空料框底，正面朝上拍一次、反面朝上拍一次，分别保存。": "Lay one part flat on the bottom of an empty bin; capture once front up and once back up, and save each.",
   "数据来源": "Data source",
@@ -417,7 +404,6 @@
   "规则：圆盘大小的区域要够平、完全落在工件上、上方没有凸起；\n靠近工件中心（重心）的优先。生成后会覆盖这个工件原来的抓取点。": "Rules: the disc-sized area must be flat, fully on the part, with nothing sticking up above it;\npoints near the part centre (centre of mass) come first. This replaces the part's existing grasp points.",
   "没有找到满足条件的抓取点：电磁铁比工件平面大，或平面度容差太小。可以减小直径或放宽容差再试。": "No grasp point meets the rules: the magnet is larger than the flat areas, or the flatness tolerance is too tight. Reduce the diameter or relax the tolerance and try again.",
   "模型没有法向量，请重新导入": "The model has no normals, please import it again",
-
   "历史报警": "Alarm history",
   "当前报警": "Active alarms",
   "时间": "Time",
@@ -433,7 +419,6 @@
   "</h2><p style='color:#9aa4b2'>将在 ": "</h2><p style='color:#9aa4b2'>Coming in ",
   " 阶段开发，包括：</p><ul>": ", including:</p><ul>",
   "操作失败": "Operation failed",
-
   "报警 %s %s %s": "Alarm %s %s %s",
   "急停触发": "E-stop triggered",
   "急停按钮被按下": "E-stop button pressed",
@@ -530,7 +515,6 @@
   "程序错误": "Program error",
   "软件内部异常": "Internal software error",
   "记录日志文件 data/logs，联系开发人员": "Keep the log files in data/logs and contact the developers",
-
   "Dashboard 未连接": "Dashboard not connected",
   "控制器断开了 Dashboard 连接": "The controller closed the Dashboard connection",
   "命令 ": "Command ",
@@ -551,7 +535,6 @@
   "机械臂不在远程控制模式，请在示教器上切换到远程模式": "The robot is not in remote control mode; switch to remote mode on the teach pendant",
   "连上了 30004 端口，但 3 秒内没收到实时数据（RTSI）": "Connected to port 30004 but received no real-time data (RTSI) within 3 s",
   "仿真：目标位姿不可达": "Simulation: target pose unreachable",
-
   "连接相机 ": "Connect camera ",
   "（错误码 ": " (error code ",
   "读取相机信息": "Read camera info",
@@ -561,7 +544,6 @@
   "回放": "Replay",
   "回放数据已经读完": "Replay data exhausted",
   " 帧": " frames",
-
   "Mech-Vision 在 ": "Mech-Vision did not reply within ",
   " 秒内没有回复": " s",
   "连不上 Mech-Vision 标准接口 ": "Cannot connect to the Mech-Vision Standard Interface ",
@@ -594,7 +576,6 @@
   "参数错误": "Parameter error",
   "未知的识别方式: ": "Unknown recognition method: ",
   "自研识别还在开发中（M6）。现在可以先用 Mech-Vision；视觉页的“抓取点预览”可以检查点云和 ROI（不分正反面）。": "Built-in recognition is still in development (M6). Use Mech-Vision for now; \"Grasp preview\" on the Vision page checks the point cloud and ROI (without front/back).",
-
   "ROI 内有效点太少，请检查 ROI 或重新拍照": "Too few valid points in the ROI, check the ROI or capture again",
   "平面上没有找到工件：确认工件在 ROI 里，或把“平面距离”调小": "No part found on the plane: make sure it is inside the ROI, or reduce \"Plane distance\"",
   "没有聚出工件，请把“聚类距离”调大": "No part clustered, increase \"Cluster distance\"",
@@ -614,7 +595,6 @@
   " 不存在": " does not exist",
   "工件尺寸 ": "Part size ",
   " mm 过大，请检查单位": " mm is too large, check the unit",
-
   "工件库": "Part library",
   "导入…": "Import...",
   "清除全部": "Clear all",
@@ -635,7 +615,6 @@
   "重新生成会覆盖现有的抓取点（包括手动调整过的）。继续？": "Regenerating replaces the existing grasp points (including manually adjusted ones). Continue?",
   " 个工件": " parts",
   "；失败 ": "; failed ",
-
   "_设备页与设置页（v0.27）": "",
   "界面语言 / Language": "Language",
   "通用": "General",
@@ -676,5 +655,32 @@
   "  没有 ROI，料框外的点也参与了计算。": "  No ROI: points outside the bin were used too.",
   "  ROI 还是默认框，请先调整到料框上。": "  The ROI is still the default box; adjust it onto the bin first.",
   "需要一帧带 2D 图的有序点云。无序点云请用“调整 ROI”在 3D 里拖框": "Needs an organized cloud with a 2D image. For unorganized clouds use \"Adjust ROI\" in 3D",
-  "框内点数": "points inside"
+  "框内点数": "points inside",
+  "确定": "OK",
+  "取消": "Cancel",
+  "拍照在主界面下方": "Capture is at the bottom of the main page",
+  "点“拍照”拍一张；ROI 在“视觉”页设置": "Click \"Capture\" to take a shot; set the ROI on the Vision page",
+  "拍照中……": "Capturing...",
+  "拍照失败：": "Capture failed: ",
+  "拍照：有效点 ": "Capture: valid points ",
+  "，ROI 内 ": ", in ROI ",
+  "（ROI 还是默认框，到“视觉”页调整）": " (ROI is still the default box; adjust it on the Vision page)",
+  "），在“设备”页连接相机": "); connect it on the Devices page",
+  "还没保存：调好后点右边“确定”": "Not saved yet: click \"OK\" on the right when done",
+  "拖框的面上的小球改大小，拖框中间移动；调好后点右边“确定”保存，“取消”不保存": "Drag face handles to resize, the centre to move; click \"OK\" to save or \"Cancel\" to discard",
+  "ROI 已保存，主界面已更新。": "ROI saved; main page updated. ",
+  "已取消，ROI 没有改。": "Cancelled; ROI unchanged. ",
+  "保存 ROI，主界面的点云和 ROI 框跟着更新": "Save the ROI; the main page point cloud and ROI box update",
+  "在 3D 视图里拖框：拖面上的小球改大小，拖中间移动；调好后点右下角“确定”": "Drag the box in 3D: face handles resize, the centre moves; then click \"OK\" at the bottom right",
+  "相机拍一张：真相机或回放（模拟环境）都可以，结果显示在 2D 图和 3D 里": "Take one shot (real camera or replay); results show in 2D and 3D",
+  "工件": "Part",
+  "全部": "All",
+  "点“拍照”拍一张，再点“识别”；ROI 在“视觉”页设置": "Click Capture, then Detect; set the ROI on the Vision page",
+  "识别这一张里的工件和正反面（识别方式在“视觉”页选）": "Find the parts and their sides in this shot (method chosen on the Vision page)",
+  "料框里是哪种工件；“全部”= 用工件库里所有模型，同时判断种类（慢）": "Which part is in the bin; All = try every model in the library and decide the type too (slow)",
+  "识别到": "found",
+  "没有识别到工件": "no parts found",
+  "识别失败": "Detection failed",
+  "识别出错": "Detection error",
+  "先点“拍照”": "Click Capture first"
 }
