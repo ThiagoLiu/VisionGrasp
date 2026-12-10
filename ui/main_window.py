@@ -25,7 +25,7 @@ class MainWindow(QMainWindow):
     def __init__(self, startup_t0: float | None = None):
         super().__init__()
         self.setWindowTitle("VisionGrasp 无序抓取-管梁螺母点焊项目")
-        self.resize(1600, 960)
+        self._fit_screen()
         self.setStyleSheet(style.QSS)
 
         self.nav = QListWidget()
@@ -62,6 +62,13 @@ class MainWindow(QMainWindow):
         self._t0 = startup_t0
         # 窗口显示后再做耗时的事：加载 3D 视图、连接设备
         QTimer.singleShot(0, self._after_show)
+
+    def _fit_screen(self) -> None:
+        """按屏幕可用区域（去掉任务栏，已按系统缩放换算）定窗口大小：占 90%、居中。
+        以前固定 1600×960，屏幕缩放 125% 时（1920×1080 屏幕可用约 1536×824）窗口超出屏幕。"""
+        scr = self.screen().availableGeometry()
+        w, h = int(scr.width() * 0.9), int(scr.height() * 0.9)
+        self.setGeometry(scr.x() + (scr.width() - w) // 2, scr.y() + (scr.height() - h) // 2, w, h)
 
     def _after_show(self) -> None:
         if self._t0 is not None:

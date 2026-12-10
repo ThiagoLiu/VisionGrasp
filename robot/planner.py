@@ -135,6 +135,21 @@ class Planner:
         plan.info.insert(0, f"规划完成：{len(plan.points)} 个路点，用时 {plan.seconds:.2f} s")
         return plan
 
+    def rehearse(self, q_start, poses) -> tuple:
+        """预演一个工件：按顺序试它的抓取点，返回 (plan, 第几个抓取点, 料框里离周围最近距离 m)；
+        都规划不通返回 (None, -1, 原因)。料框里 = 进料框、下降、提起、出料框这几段（下降、提起时电磁铁末端本来就贴着工件，不算）。"""
+        err = ""
+        for k, pose in enumerate(poses):
+            try:
+                plan = self.plan_pick(q_start, pose)
+            except PlanError as e:
+                err = str(e)
+                continue
+            near = [self.chk.clearance(w.q, self.tip_free if w.linear else 0.0) for w in plan.points
+                    if w.seg in ("进料框", "下降抓取", "提起", "出料框")]
+            return plan, k, min(near, default=1.0)
+        return None, -1, err or "没有抓取点"
+
     # ================================================================== 手动调整路点
     def editable(self, plan: Plan, i: int) -> str:
         """第 i 个路点能不能手动调整：能返回空字符串，不能返回原因。

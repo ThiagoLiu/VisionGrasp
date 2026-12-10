@@ -133,3 +133,58 @@ def test_own_matching_finds_parts_and_sides():
         assert d.score - max(other) > 0.1          # 正反面分得开
     # 去重：同一个结果放两遍只留一个
     assert len(geo.dedupe(dets + dets)) == 3
+
+
+def test_facets_split_stacked_plates():
+    """叠在一起的两块板（上面那块斜搭着、高 4 mm）按表面连续性分成两块面片；距离聚类会连成一团。"""
+    from vision.matching import geometric as geo
+    x, y = np.meshgrid(np.arange(0, 0.12, 0.001), np.arange(0, 0.05, 0.001))
+    low = np.c_[x.ravel(), y.ravel(), np.full(x.size, 1.40)]
+    top = np.c_[x.ravel() + 0.06, y.ravel() + 0.02, 1.396 - 0.05 * x.ravel()]     # 压在上面，斜 3°
+    keep = ~((low[:, 0] > 0.06) & (low[:, 1] > 0.02))                              # 被压住的部分拍不到
+    pcd = geo._cloud(np.vstack([low[keep], top])).voxel_down_sample(geo.VOXEL)
+    pcd.estimate_normals()
+    pcd.orient_normals_towards_camera_location(np.zeros(3))
+    big = [f for f in geo.surface_facets(pcd) if len(f) > 100]
+    assert len(big) == 2
+
+
+def test_match_scene_stops_at_max_results():
+    from vision.matching import geometric as geo
+    front, back = _plate(), _plate(mirror=True)
+    models = [geo.Model.from_points("L", "正", front), geo.Model.from_points("L", "反", back)]
+    scene = _scene([(front, (-0.15, -0.10, 0.3)), (back, (0.08, -0.08, 1.2)), (front, (-0.05, 0.10, 2.5))])
+    dets = geo.match_scene(scene, models, max_height=0.06, max_results=1)
+    assert 1 <= len(dets) < 3
+
+
+def test_batch_icp_pulls_offset_poses_back():
+    """查表的批量 ICP：几个偏了几毫米、转了几度的初始位姿，都能配回原位。"""
+    from vision.matching import geometric as geo
+    rng = np.random.default_rng(1)
+    # 板中间凸起一个方块（四面竖墙），各方向都有约束
+    xy = rng.uniform(-0.05, 0.05, (6000, 2))
+    top = (np.abs(xy) < 0.02).all(1)
+    pts = np.c_[xy, np.where(top, 1.49, 1.5)]
+    nrm = np.tile([0, 0, -1.0], (len(pts), 1))
+    for axis in (0, 1):
+        for sgn in (-1, 1):
+            w = np.zeros((400, 3))
+            w[:, axis] = 0.02 * sgn
+            w[:, 1 - axis] = rng.uniform(-0.02, 0.02, 400)
+            w[:, 2] = rng.uniform(1.49, 1.5, 400)
+            n = np.zeros((400, 3))
+            n[:, axis] = sgn
+            pts, nrm = np.r_[pts, w], np.r_[nrm, n]
+    grid = geo._Grid(pts, nrm)
+    src = pts[::5]
+    c = np.array([0, 0, 1.5])
+    Ts = []
+    for dx, dy, deg in [(0.004, 0, 0), (0, -0.003, 3), (-0.003, 0.003, -4)]:
+        T = np.eye(4)
+        T[:3, :3] = rpy_to_matrix(np.radians([0, 0, deg]))
+        T[:3, 3] = c - T[:3, :3] @ c + [dx, dy, 0]       # 绕方块中心转
+        Ts.append(T)
+    for T in geo._icp_batch(src, np.array(Ts), grid, c, iters=30, src_n=nrm[::5]):
+        assert np.allclose(T[:3, :3], np.eye(3), atol=0.005)
+        assert np.allclose(T[:3, 3], 0, atol=0.001)

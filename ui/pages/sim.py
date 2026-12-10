@@ -7,7 +7,8 @@
    拖中间移动（和 Mech-Vision 一样）；也可以“2D 框选”“ROI 数值…”。调好后点右下角“确定”才保存，
    主界面的点云和 ROI 框跟着更新；“取消”不保存
 3. 抓取点预览：在 ROI 里直接找电磁铁能吸的位置（不用模型，分不出正反面，用来检查参数和数据）
-4. 识别测试：“识别方式”下拉框选 自研 / Mech-Vision，点“识别测试”识别一次，3D 里显示每个工件的位姿和正反面
+4. 识别测试：“识别方式”下拉框选 自研 / Mech-Vision，点“识别测试”识别一次，3D 里显示每个工件的位姿和正反面；
+   结果（连同这一帧）同步到主界面，轨迹规划可以直接用
 5. 没有硬件时点“用此场景进入模拟环境”：仿真机械臂 + 回放这个场景
 """
 from __future__ import annotations
@@ -103,6 +104,46 @@ class MechVisionDialog(QDialog):
             "back_label": self.back.value()}}})
 
 
+class MVliteDialog(QDialog):
+    """MVlite（gRPC）的连接参数（保存到 config/local.yaml），带连接测试。"""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("MVlite 设置")
+        c = (cfg.get("matcher") or {}).get("mvlite") or {}
+        self.host = QLineEdit(str(c.get("host", "127.0.0.1")))
+        self.port = _ispin(1, 65535, c.get("port", 50051))
+        self.timeout = _ispin(5, 300, c.get("timeout_s", 30))
+        self.lbl = QLabel("")
+        b_test = QPushButton("连接测试")
+        b_test.clicked.connect(self._test)
+        f = QFormLayout(self)
+        f.addRow("IP 地址", self.host)
+        f.addRow("端口", self.port)
+        f.addRow("超时（秒）", self.timeout)
+        f.addRow(b_test, self.lbl)
+        f.addRow(QLabel("MVlite 做 gRPC 服务端，接口定义见 vision/matching/mvlite.proto（两边用同一份）。"))
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+
+    def _test(self) -> None:
+        from vision.matching.base import MatchError
+        from vision.matching.mvlite import MVliteMatcher
+        m = MVliteMatcher(self.host.text().strip(), self.port.value())
+        try:
+            self.lbl.setText(f"已连接：{m.ping()}")
+        except MatchError as e:
+            self.lbl.setText(str(e))
+        finally:
+            m.close()
+
+    def save(self) -> None:
+        save_local({"matcher": {"mvlite": {
+            "host": self.host.text().strip(), "port": self.port.value(), "timeout_s": self.timeout.value()}}})
+
+
 class SimPage(QWidget):
     def __init__(self):
         super().__init__()
@@ -182,14 +223,18 @@ class SimPage(QWidget):
         self.matcher_box.currentIndexChanged.connect(self._matcher_changed)
         self.b_mv = QPushButton("Mech-Vision 设置…")
         self.b_mv.clicked.connect(self._mv_settings)
+        self.b_mvl = QPushButton("MVlite 设置…")
+        self.b_mvl.clicked.connect(self._mvlite_settings)
         b_match = QPushButton("识别测试")
         b_match.setObjectName("primary")
         b_match.clicked.connect(self._match_test)
         tools.addWidget(QLabel("识别方式"))
         tools.addWidget(self.matcher_box)
         tools.addWidget(self.b_mv)
+        tools.addWidget(self.b_mvl)
         tools.addWidget(b_match)
         self.b_mv.setVisible(current_backend() == "mechvision")
+        self.b_mvl.setVisible(current_backend() == "mvlite")
 
         self.img = ImageView("选中一帧数据，或点“拍照”")
         self.img.rect_drawn.connect(self._roi_drawn)
@@ -420,6 +465,12 @@ class SimPage(QWidget):
         key = self.matcher_box.currentData()
         save_local({"matcher": {"backend": key}})
         self.b_mv.setVisible(key == "mechvision")
+        self.b_mvl.setVisible(key == "mvlite")
+
+    def _mvlite_settings(self) -> None:
+        dlg = MVliteDialog(self)
+        if dlg.exec() == QDialog.Accepted:
+            dlg.save()
 
     def _mv_settings(self) -> None:
         dlg = MechVisionDialog(self)
@@ -442,6 +493,10 @@ class SimPage(QWidget):
         if res is None:
             return
         dt = time.perf_counter() - t0
+        from vision.matching.base import publish
+        if not m.needs_frame and m.frame is not None:          # MVlite：显示它发回来的点云
+            self.frame, self.title = m.frame, f"{m.name} 拍的点云"
+        publish(self.frame if m.needs_frame else m.frame, res)     # 主界面同步显示这一帧和识别结果
         if not res:
             self.lbl_info.setText(f"{m.name}：没有识别到工件（耗时 {dt:.1f} 秒）")
             return
@@ -533,6 +588,18 @@ class SimPage(QWidget):
         f = busy(self, Frame.load, self.frames[row])
         if f is not None:
             self._show_frame(f, self.frames[row].name)
+        self._follow(row)
+
+    def _follow(self, row: int) -> None:
+        """模拟环境下，回放相机跟着这里选的场景和帧走：主界面点“拍照”拍到的就是这里正在看的这一帧。"""
+        from vision.camera.replay import ReplayCamera
+        name = self._current()
+        if cfg["camera"]["backend"] != "replay" or not name or not isinstance(devices.camera, ReplayCamera):
+            return
+        if active_scene() != name:
+            save_local({"camera": {"replay_folder": f"data/scenes/{name}"}})
+            self._update_env()
+        devices.camera.use(scenes.scene_dir(name), row)
 
     def _import(self) -> None:
         name = self._current()

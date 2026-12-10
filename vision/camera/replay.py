@@ -24,6 +24,12 @@ class ReplayCamera(CameraBase):
         self.index = 0
         return CameraInfo(model="回放", serial=str(len(self.files)) + " 帧", ip=str(self.folder))
 
+    def use(self, folder: str | Path, index: int = 0) -> None:
+        """换一个文件夹回放，下一次拍照从第 index 帧开始（视觉页切换场景、选中某一帧时用）。"""
+        self.folder = Path(folder)
+        self.files = sorted(self.folder.glob("*.npz")) if self.folder.exists() else []
+        self.index = index if 0 <= index < len(self.files) else 0
+
     def disconnect(self) -> None:
         pass
 

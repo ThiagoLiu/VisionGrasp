@@ -9,8 +9,11 @@ open3d==0.20.0           # 点云处理、匹配（M6 起使用）
 opencv-python==5.1.0.95
 PyYAML==6.0.4            # 配置文件
 mecheyeapi==2.6.0        # 梅卡相机（不需要加密狗）
+grpcio==1.86.0           # MVlite 通讯（gRPC）
+protobuf==7.37.0
 
 # 仅开发时使用
 pytest==9.2.0
 pypdf==7.2.0             # 查阅官方 PDF 手册
+grpcio-tools==1.86.0     # 改了 vision/matching/mvlite.proto 后重新生成代码
 # tools/urdf_to_links.py（重新生成连杆网格）只用上面已有的包

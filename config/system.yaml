@@ -15,9 +15,10 @@ camera:
   backend: replay            # replay（回放 / 合成数据）/ mecheye（真相机）
   ip: 192.168.1.100
   replay_folder: data/frames # 回放数据文件夹
-  # 未标定时，点云在 3D 视图里的示意摆放：相机位置 [x, y, z]（米，基座坐标系），镜头朝下。标定后用标定结果代替。
-  # 现在放在料框中心正上方、离框底约 1.5 m（现场拍的料框深度约 1.5 m）
-  default_mount_xyz: [-0.40, -0.55, 1.25]
+  # 未标定时，点云在 3D 视图里的示意摆放（vision/calib.py）：相机位置 xyz（米，基座坐标系）和姿态 rpy_deg
+  # （[180, 0, 0] = 镜头朝下）。主界面“点云位置…”里调，存到 local.yaml。标定后用 hand_eye（4x4）代替
+  mount: {xyz: [-0.40, -0.55, 1.25], rpy_deg: [180, 0, 0]}
+  hand_eye: null
 
 plc:
   enabled: false
@@ -38,7 +39,8 @@ grasp:                       # 自动生成抓取点（电磁铁）
   max_tilt_deg: 40           # 料框里表面倾角上限
 
 matcher:
-  backend: own               # 识别方式：own（自研）/ mechvision（Mech-Vision）。在视觉页的下拉框里切换
+  backend: own               # 识别方式：own（自研）/ mechvision（Mech-Vision）/ mvlite（MVlite）。在视觉页的下拉框里切换
+  count: 5                   # 每次识别输出几个抓取目标（1~10，主界面“抓取数”）；自研识别找到这么多个就停，越少越快
   own:                       # 自研识别（vision/matching/geometric.py）
     max_height: 0.06         # 只看箱底以上这么高（米）以内的点，去掉箱壁、箱沿；工件叠得更高时调大
     min_fitness: 0.6         # 模型点贴合场景的比例低于这个数不算找到
@@ -49,6 +51,10 @@ matcher:
     timeout_s: 30            # 等识别结果最长时间
     front_label: 1           # “输出”步骤里正面的标签编号
     back_label: 2            # 反面的标签编号
+  mvlite:                    # MVlite（我们自己的视觉软件，gRPC，接口见 vision/matching/mvlite.proto）
+    host: 127.0.0.1          # MVlite 所在电脑
+    port: 50051
+    timeout_s: 30            # 等识别结果（拍照 + 识别 + 传点云）最长时间
 
 collision:                   # 碰撞检测（robot/collision.py）：每次运动前检查整条路径，会撞就不发指令
   enabled: true

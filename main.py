@@ -32,7 +32,7 @@ def main() -> int:
 
     from ui.main_window import MainWindow
     win = MainWindow(startup_t0=T0)
-    win.show()
+    win.showMaximized()            # 打开就铺满屏幕（点“还原”是屏幕的 90%、居中）
     return app.exec()
 
 

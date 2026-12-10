@@ -1,0 +1,69 @@
+// VisionGrasp ↔ MVlite 通讯接口（gRPC）。
+// MVlite 做服务端（默认端口 50051），VisionGrasp 做客户端：主界面点“识别”时调用 Detect，
+// MVlite 拍照、识别，把这一帧点云和识别出的工件（含抓取点）发回来，VisionGrasp 显示并交给轨迹规划。
+//
+// 两边用同一份本文件生成代码。VisionGrasp（Python）在仓库根目录运行：
+//   python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. vision/matching/mvlite.proto
+//
+// 约定：
+//   - 长度单位米，角度用旋转矩阵（不用欧拉角，避免顺序约定不一致）。
+//   - 点云在相机坐标系（和 Mech-Eye 相机输出一致）；VisionGrasp 用自己的手眼标定换算到机械臂基座坐标系。
+//   - 工件、抓取点的位姿在 DetectReply.frame 指定的坐标系，推荐 "camera"。
+syntax = "proto3";
+
+package mvlite;
+
+service MVlite {
+  // 拍照 + 识别。点云大（几 MB），gRPC 单条消息默认上限 4 MB，所以服务端分几条消息流式返回：
+  // 每条消息可以带一段点云（points 依次拼接）和一部分工件（parts 依次拼接），全部发完后结束流。
+  // width、height、image、frame 只需要在第一条消息里给。出错时只发一条消息，error_code 非 0。
+  rpc Detect (DetectRequest) returns (stream DetectReply);
+
+  // 连接测试：返回软件名称和版本。
+  rpc Ping (PingRequest) returns (PingReply);
+}
+
+message DetectRequest {
+  string part = 1;          // 只找这种工件（工件名，例如 "A"）；空 = 全部
+  int32 max_parts = 2;      // 最多返回几个工件（VisionGrasp 主界面“抓取数”，1~10）；0 = 不限
+}
+
+message DetectReply {
+  int32 error_code = 1;     // 0 = 成功；非 0 = 失败，error_message 写原因（中文），VisionGrasp 直接显示给用户
+  string error_message = 2;
+
+  bytes points = 3;         // 一段点云：float32 小端，每个点 x y z 依次排列，单位米，相机坐标系
+  int32 width = 4;          // 有序点云（和 2D 图像素一一对应）：宽、高，点数 = width × height，无效点填 NaN；
+  int32 height = 5;         //   无序点云：都填 0，无效点不要发
+  bytes image = 6;          // 2D 图，PNG 或 JPG 编码（可选；有序点云才能和点云对应）
+
+  string frame = 7;         // parts 里位姿的坐标系："camera"（相机，默认）或 "base"（机械臂基座，MVlite 自己做了手眼标定时）
+  repeated Part parts = 8;  // 识别出的工件，按建议的抓取顺序
+}
+
+message Part {
+  string name = 1;          // 工件名，例如 "A"
+  string side = 2;          // "正" / "反"；分不出时为空
+  float score = 3;          // 识别得分 0~1
+  Pose pose = 4;            // 工件位姿：工件坐标系 → frame 坐标系
+  repeated Grasp grasps = 5;  // 这个工件的抓取点，按优先顺序（第一个首选）；空 = 这个工件不抓
+  bytes points = 6;         // 可选：识别出的工件模型点（float32 x y z，frame 坐标系），叠加在点云上显示
+  float visible = 7;        // 可选：工件露出来的比例 0~1（被别的工件压住的部分不算），抓取难度评估用；0 = 不知道
+}
+
+message Grasp {
+  Pose pose = 1;            // 抓取位姿：原点 = 工件表面上的吸合点，Z 轴 = 表面法向（朝外，电磁铁沿 −Z 吸上去），
+                            //   X 轴 = 工件长轴（放置时工件按它对齐）
+  float score = 2;          // 抓取点得分 0~1（可选）
+}
+
+message Pose {
+  repeated double m = 1;    // 4×4 齐次变换矩阵，行优先 16 个数（最后一行 0 0 0 1），平移单位米
+}
+
+message PingRequest {}
+
+message PingReply {
+  string name = 1;          // 软件名，例如 "MVlite"
+  string version = 2;
+}

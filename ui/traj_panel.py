@@ -1,7 +1,11 @@
 """主界面右侧的"轨迹规划"面板：给定抓取点 → 规划避障轨迹 → 3D 里总览 → 预演 → 逐点或连续执行。
 
-- 抓取位姿（6D：X Y Z + Rx Ry Rz）：原点 = 工件表面抓取点，Z = 表面法向朝外，X/Y 随工件；现在手动输入或随机生成，
-  以后由视觉识别给出（工件位姿 × 工件模型上的抓取点）。放置位也是 6D（config 的 scene.place），放下时工件正好到位
+- 抓取位姿（6D：X Y Z + Rx Ry Rz）：原点 = 工件表面抓取点，Z = 表面法向朝外，X/Y 随工件。
+  识别后“抓取目标”下拉框列出识别出的工件，选哪个就用它的真实抓取位姿（工件位姿 × 工件库里的抓取点，
+  vision/pick.py），默认选第一个能抓的；也可以手动输入或随机生成。放置位也是 6D（config 的 scene.place），放下时工件正好到位
+- 预演推荐：识别完（机械臂已连接时）自动把每个工件都规划一遍，按离框壁远近、倾角、被压住多少等算抓取难度
+  （vision/pick.py 的 difficulty），选中难度最低的那个，下拉框里标“★推荐”；也可以点“预演推荐”重新评估。
+  自动选的目标规划不通时，按推荐顺序换下一个工件
 - 规划：robot/planner.py（分段 + RRT-Connect 绕障 + 捷径简化），在后台线程里算，不卡界面
 - 3D：电磁铁末端的轨迹折线 + 编号路点，不同的段不同颜色；点表格里的一行，半透明机械臂停到那个路点
 - 手动调整：选中一个路点，改 X/Y/Z 后点“移动路点”（姿态不变，检查够得到、不碰撞），或“删除路点”。
@@ -34,6 +38,7 @@ LINE_SPEED = 0.25       # 速度 100% 时直线运动的速度 m/s
 class _Bridge(QObject):
     """后台线程 → 界面线程。"""
     planned = Signal(object, str)       # (Plan 或 None, 错误信息)
+    rehearsed = Signal(int, object)     # (第几次预演, [(难度, 说明), ...] 和 targets 一一对应)
     progress = Signal(int, int)         # (第几次执行, 执行到第几个路点；-1 = 结束)
     message = Signal(int, str)          # (第几次执行, 文字)
 
@@ -50,6 +55,9 @@ class TrajPanel(QWidget):
         self._run_id = 0                # 第几次执行：点“停止”后旧的后台线程发来的消息就不理了
         self.bridge = _Bridge()
         self.bridge.planned.connect(self._on_planned)
+        self.bridge.rehearsed.connect(self._on_rehearsed)
+        self.rank = []                  # 预演推荐的抓取顺序（targets 下标 + 1，和下拉框序号一样）
+        self._rehearse_id = 0
         self.bridge.progress.connect(self._on_progress)
         self.bridge.message.connect(lambda rid, t: rid == self._run_id and self.lbl.setText(t))
         v = QVBoxLayout(self)
@@ -57,6 +65,18 @@ class TrajPanel(QWidget):
         # 抓取点
         box = QGroupBox("抓取位姿 6D（基座坐标系）")
         g = QGridLayout(box)
+        self.targets = []               # 识别出的工件的抓取目标（vision.pick.Target）
+        self.target_box = QComboBox()
+        self.target_box.setToolTip("识别出的工件（序号 = 识别结果里的序号），选中后下面填入它的抓取位姿")
+        self._auto = False              # True：目标是识别完自动选的，规划不通就按抓取顺序换下一个工件
+        self.target_box.activated.connect(self._user_selected)
+        self.target_box.addItem("手动输入")
+        self.b_rehearse = QPushButton("预演推荐")
+        self.b_rehearse.setToolTip("把识别出的每个工件都规划一遍，按抓取难度（离框壁远近、倾角、被压住多少……）推荐先抓哪个")
+        self.b_rehearse.clicked.connect(self.rehearse)
+        g.addWidget(QLabel("抓取目标"), 4, 0)
+        g.addWidget(self.target_box, 4, 1, 1, 2)
+        g.addWidget(self.b_rehearse, 4, 3)
         b = cfg["scene"]["bin"]
         bx, by = b["center_xy"]
         bottom = b.get("top_z", 0.0) - b["size"][2] + b.get("wall", 0.01)
@@ -161,7 +181,136 @@ class TrajPanel(QWidget):
         r = np.radians([self.inp[k].value() for k in ("rx", "ry", "rz")])
         return kin.pose6_to_matrix([*p, *r], "rpy")
 
+    def set_targets(self, targets) -> None:
+        """识别完成后由主界面调用：列出识别出的工件，选中第一个能抓的。"""
+        old = self.target_box.currentIndex()
+        same = len(targets) == len(self.targets) and old > 0
+        self.targets = targets
+        self.rank = []
+        self._rehearse_id += 1          # 正在预演的旧目标，结果不要了
+        self._fill_targets()
+        if same:                         # 只是点云位置变了：保持原来选的那个
+            self.target_box.setCurrentIndex(old)
+            self._target_selected(old)
+        else:
+            first = next((i for i, tg in enumerate(targets, 1) if tg.pose is not None), 0)
+            self.target_box.setCurrentIndex(first)
+            self._target_selected(first)
+            self._auto = first > 0
+        if any(tg.poses for tg in targets) and self._current_q() is not None and not self._busy:
+            self.rehearse()             # 机械臂连着：自动预演推荐
+
+    def _fill_targets(self) -> None:
+        cur = self.target_box.currentIndex()
+        self.target_box.clear()
+        self.target_box.addItem("手动输入")
+        best = self.rank[0] if self.rank and self.targets[self.rank[0] - 1].difficulty < 100 else 0
+        for i, tg in enumerate(self.targets, 1):
+            text = f"{tg.index}. {tg.label}  得分 {tg.score:.2f}"
+            if tg.pose is None:
+                text += f"  不抓：{tg.reason}"
+            elif tg.difficulty is None:
+                text += f"  倾角 {tg.tilt_deg:.0f}°"
+            elif tg.difficulty >= 100:
+                text += "  规划不通"
+            else:
+                text += f"  难度 {tg.difficulty:.0f}" + ("  ★推荐" if i == best else "")
+            self.target_box.addItem(text)
+        self.target_box.setCurrentIndex(min(max(cur, 0), len(self.targets)))
+
+    # ------------------------------------------------------------------ 预演推荐
+    def rehearse(self) -> None:
+        """后台把每个工件都规划一遍，算抓取难度，推荐先抓哪个。"""
+        from vision import pick
+        q0 = self._current_q()
+        if q0 is None:
+            QMessageBox.warning(self, "提示", "机械臂未连接（预演要从机械臂当前姿态出发）")
+            return
+        if not any(tg.poses for tg in self.targets):
+            self.lbl.setText("没有可抓的识别结果：先拍照、识别")
+            return
+        self._rehearse_id += 1
+        rid, targets = self._rehearse_id, list(self.targets)
+        max_tilt = cfg["grasp"].get("max_tilt_deg", 40)
+        self._busy = True
+        self._set_buttons()
+        self.lbl.setText(f"正在预演 {len(targets)} 个工件，评估抓取难度……")
+
+        def work():
+            out = []
+            try:
+                for tg in targets:
+                    if not tg.poses:
+                        out.append((None, tg.reason))
+                        continue
+                    plan, k, near = planning.planner().rehearse(q0, tg.poses)
+                    if plan is None:
+                        out.append((100.0, near))
+                        continue
+                    qs = np.array([plan.q_start] + [w.q for w in plan.points])
+                    travel = float(np.abs(np.diff(qs, axis=0)).sum())
+                    tilt = float(np.degrees(np.arccos(np.clip(tg.poses[k][2, 2], -1, 1))))
+                    d, note = pick.difficulty(near, tilt, tg.visible, tg.score, travel, max_tilt)
+                    out.append((d, note + (f"（第 {k + 1} 个抓取点）" if k else "")))
+            except Exception as e:      # 程序错误也要让界面恢复
+                out = [(None, f"预演出错：{e}")] * len(targets)
+            self.bridge.rehearsed.emit(rid, out)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_rehearsed(self, rid: int, out) -> None:
+        self._busy = False
+        self._set_buttons()
+        if rid != self._rehearse_id:
+            return
+        for tg, (d, note) in zip(self.targets, out):
+            tg.difficulty, tg.note = d, note
+        ok = [i for i, tg in enumerate(self.targets, 1) if tg.difficulty is not None and tg.difficulty < 100]
+        self.rank = sorted(ok, key=lambda i: self.targets[i - 1].difficulty)
+        self._fill_targets()
+        if not self.rank:
+            reasons = "；".join(f"{tg.index} 号：{tg.note}" for tg in self.targets if tg.note)
+            self.lbl.setText("预演：识别出的工件都规划不通。" + reasons)
+            return
+        best = self.targets[self.rank[0] - 1]
+        self.target_box.setCurrentIndex(self.rank[0])
+        self._target_selected(self.rank[0])
+        self._auto = True
+        order = " → ".join(f"{i} 号({self.targets[i - 1].difficulty:.0f})" for i in self.rank)
+        bad = [tg.index for tg in self.targets if tg.difficulty is not None and tg.difficulty >= 100]
+        self.lbl.setText(f"预演推荐先抓 {best.index} 号 {best.label}：难度 {best.difficulty:.0f}（{best.note}）。\n"
+                         f"推荐顺序：{order}" + (f"；规划不通：{bad}" if bad else "") + "。点“规划轨迹”")
+
+    def _user_selected(self, i: int) -> None:
+        self._auto = False              # 操作员自己选的：只规划这一个
+        self._target_selected(i)
+
+    def _fill_inputs(self, pose: np.ndarray) -> None:
+        x, y, z, rx, ry, rz = kin.matrix_to_pose6(pose, "rpy")
+        for k, val in zip(("x", "y", "z"), (x, y, z)):
+            self.inp[k].setValue(val * 1000)
+        for k, val in zip(("rx", "ry", "rz"), (rx, ry, rz)):
+            self.inp[k].setValue(np.degrees(val))
+
+    @staticmethod
+    def _as_input(pose: np.ndarray) -> np.ndarray:
+        """位姿按输入框的精度（0.1 mm、0.1°）取整后的样子，用来判断输入框是不是改过。"""
+        x, y, z, rx, ry, rz = kin.matrix_to_pose6(pose, "rpy")
+        v = [round(c * 1000, 1) / 1000 for c in (x, y, z)] + [np.radians(round(np.degrees(a), 1)) for a in (rx, ry, rz)]
+        return kin.pose6_to_matrix(v, "rpy")
+
+    def _target_selected(self, i: int) -> None:
+        if i <= 0 or i > len(self.targets):
+            return
+        tg = self.targets[i - 1]
+        if tg.pose is None:
+            self.lbl.setText(f"{tg.index} 号工件不抓：{tg.reason}")
+            return
+        self._fill_inputs(tg.pose)
+        self.lbl.setText(f"抓取目标：{tg.index} 号 {tg.label}（吸合面倾角 {tg.tilt_deg:.0f}°），点“规划轨迹”")
+
     def _random_grasp(self) -> None:
+        self.target_box.setCurrentIndex(0)
+        self._auto = False
         b = cfg["scene"]["bin"]
         sx, sy, sz = b["size"]
         bx, by = b["center_xy"]
@@ -188,15 +337,45 @@ class TrajPanel(QWidget):
             QMessageBox.warning(self, "提示", "机械臂未连接（规划要从机械臂当前姿态出发）")
             return
         g = self.grasp()
+        # 选的是识别出的工件、输入框没改过：用它的全部抓取点，第一个规划不通（例如靠框壁太近）就试下一个；
+        # 目标是自动选的，这个工件都不通就按抓取顺序换下一个工件。cands：(下拉框序号, 第几个抓取点, 位姿)
+        i = self.target_box.currentIndex()
+        tg = self.targets[i - 1] if 0 < i <= len(self.targets) else None
+        untouched = tg is not None and tg.poses and np.allclose(g, self._as_input(tg.poses[0]), atol=1e-3)
+        if not untouched:
+            cands = [(i if tg is not None else 0, 0, g)]
+        else:
+            if not self._auto:
+                idx = [i]
+            elif self.rank:                 # 有预演推荐：按推荐顺序换
+                idx = [i] + [j for j in self.rank if j != i]
+            else:
+                idx = range(i, len(self.targets) + 1)
+            cands = [(j, k, p) for j in idx for k, p in enumerate(self.targets[j - 1].poses)]
         self._busy = True
         self._set_buttons()
         self.lbl.setText("正在规划……")
 
         def work():
+            err = ""
             try:
-                self.bridge.planned.emit(planning.planner().plan_pick(q0, g), "")
-            except planning.PlanError as e:
-                self.bridge.planned.emit(None, str(e))
+                for j, k, pose in cands:
+                    try:
+                        plan = planning.planner().plan_pick(q0, pose)
+                    except planning.PlanError as e:
+                        err = str(e)
+                        continue
+                    if j != i:
+                        plan.info.append(f"选中的工件规划不通（太靠框壁等），改抓 {self.targets[j - 1].index} 号")
+                    if k > 0:
+                        plan.info.append(f"首选抓取点规划不通，用了这个工件的第 {k + 1} 个抓取点")
+                    plan.grasp, plan.target = pose, j       # 实际用的抓取位姿和工件，规划完填回界面
+                    self.bridge.planned.emit(plan, "")
+                    return
+                n = len({j for j, _, _ in cands})
+                more = (f"（{n} 个工件的抓取点都试过）" if n > 1 else
+                        f"（这个工件 {len(cands)} 个抓取点都试过，可以换一个工件）" if len(cands) > 1 else "")
+                self.bridge.planned.emit(None, err + more)
             except Exception as e:      # 程序错误也要让界面恢复
                 self.bridge.planned.emit(None, f"规划出错：{e}")
         threading.Thread(target=work, daemon=True).start()
@@ -213,6 +392,9 @@ class TrajPanel(QWidget):
             self._set_buttons()
             return
         self.lbl.setStyleSheet("")
+        if plan.target:
+            self.target_box.setCurrentIndex(plan.target)
+        self._fill_inputs(plan.grasp)
         self.lbl.setText("\n".join(plan.info))
         self._show_plan()
         self._set_buttons()
@@ -252,7 +434,8 @@ class TrajPanel(QWidget):
         why = planning.planner().editable(self.plan, i)
         self.lbl_edit.setText(f"第 {i + 1} 个路点：" + (why or "可以调整，改坐标后点“移动路点”，或“删除路点”"))
         if self.scene:
-            self.scene.show_ghost(w.q)
+            if not self._busy:                      # 执行中表格跟着进度选中，不显示虚影
+                self.scene.show_ghost(w.q)
             self.scene.mark_path_point(tip)
 
     # ------------------------------------------------------------------ 手动调整路点
@@ -350,6 +533,9 @@ class TrajPanel(QWidget):
         self._run_id += 1
         rid = self._run_id
         self._busy = True
+        self._anim.stop()
+        if self.scene:
+            self.scene.hide_ghost()
         self._set_buttons()
         plan, rcfg = self.plan, cfg["robot"]
         speed = self.jog.speed_rad()
@@ -424,6 +610,7 @@ class TrajPanel(QWidget):
     def _set_buttons(self) -> None:
         has = self.plan is not None
         self.b_plan.setEnabled(not self._busy)
+        self.b_rehearse.setEnabled(not self._busy)
         for b in (self.b_preview, self.b_run, self.b_next):
             b.setEnabled(has and not self._busy)
         i = self._selected()

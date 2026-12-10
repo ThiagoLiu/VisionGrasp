@@ -204,6 +204,12 @@ class CollisionChecker:
         m = self.margin
         return not ((d_self < m).any() or (d_other < m).any() or (d_box < m).any())
 
+    def clearance(self, q, tip_free: float = 0.0) -> float:
+        """机械臂（含电磁铁）离周围物体（料框、桌子等长方体）最近的距离（米），抓取难度评估用。"""
+        if not len(self.lo):
+            return 1.0
+        return float(self._distances(q, tip_free)[2].min())
+
     def check(self, q, tip_free: float = 0.0) -> list[Hit]:
         """检查一个姿态，返回所有碰撞（空列表 = 安全）。"""
         if not self.enabled:

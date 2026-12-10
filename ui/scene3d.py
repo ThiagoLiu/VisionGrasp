@@ -310,6 +310,29 @@ class Scene3D(QtInteractor):
         clouds = [np.asarray(p) @ T[:3, :3].T + T[:3, 3] for p in clouds]
         self._cloud_actors += add_matches(self, clouds, colors, texts)
 
+    def show_grasp_poses(self, groups, texts=(), radius: float = 0.012) -> None:
+        """在点云上叠加抓取点（基座坐标系 4x4，Z = 吸合面法向）：每个工件一组，首选的红色、其余绿色，
+        首选点旁边标工件序号。下次拍照时一起清掉。"""
+        tips, labels = [], []
+        for k, poses in enumerate(groups):
+            for i, t in enumerate(poses):
+                o, n = t[:3, 3], t[:3, 2]
+                c = "#e5484d" if i == 0 else "#3ddc97"
+                self._cloud_actors.append(self.add_mesh(
+                    pv.Disc(center=o + n * 0.0005, inner=0, outer=radius, normal=n, c_res=24), color=c, opacity=0.7,
+                    pickable=False))
+                self._cloud_actors.append(self.add_mesh(
+                    pv.Arrow(start=o, direction=n, scale=radius * 2.5, tip_length=0.25, tip_radius=0.08,
+                             shaft_radius=0.03), color=c, pickable=False))
+            if len(poses) and k < len(texts):
+                tips.append(poses[0][:3, 3] + poses[0][:3, 2] * radius * 3)
+                labels.append(texts[k])
+        if tips:
+            self._cloud_actors.append(self.add_point_labels(np.array(tips), labels, font_size=14, text_color="white",
+                                                            shape_opacity=0.4, always_visible=True,
+                                                            show_points=False))
+        self.render()
+
     def add_box(self, center, size, color="#4a90d9", opacity=0.25):
         """画一个长方体（料箱、中转台等），返回 actor。"""
         cx, cy, cz = center
